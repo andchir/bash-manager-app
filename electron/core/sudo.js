@@ -47,7 +47,7 @@ function prepareSudo(bashCommand) {
         return;
       }
       if (pending.includes(prompt)) {
-        if (sent) return fail('sudo отклонил пароль SSH. Повторная отправка отключена.');
+        if (sent) return fail('sudo отклонил пароль. Повторная отправка отключена.');
         sent = true;
         pending = '';
         stream.write(password + '\n');

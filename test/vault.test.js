@@ -82,16 +82,19 @@ test('подмена шифртекста обнаруживается (цело
 test('encryptSshBlock шифрует только чувствительные поля', () => {
   const v = vault.createVault(PASSWORD);
   const key = vault.keyFromPassword(v, PASSWORD);
-  const ssh = { host: 'srv.local', port: 22, login: 'root', password: 'pw', passphrase: '' };
+  const ssh = { host: 'srv.local', port: 22, login: 'root', password: 'pw', passphrase: '', sudoPassword: 'sudo-secret' };
   const enc = vault.encryptSshBlock(key, ssh);
   assert.strictEqual(enc.host, 'srv.local');
   assert.strictEqual(enc.port, 22);
   assert.ok(vault.isEncrypted(enc.login));
   assert.ok(vault.isEncrypted(enc.password));
+  assert.ok(vault.isEncrypted(enc.sudoPassword));
+  assert.strictEqual(vault.encryptSshBlock(key, enc).sudoPassword, enc.sudoPassword);
   assert.strictEqual(enc.passphrase, '');
   const dec = vault.decryptSshBlock(key, enc);
   assert.strictEqual(dec.login, 'root');
   assert.strictEqual(dec.password, 'pw');
+  assert.strictEqual(dec.sudoPassword, 'sudo-secret');
 });
 
 test('encryptSshBlock не трогает уже зашифрованные значения', () => {
@@ -104,6 +107,7 @@ test('encryptSshBlock не трогает уже зашифрованные зн
 
 test('sshBlockHasPlaintext корректно детектит открытые секреты', () => {
   assert.strictEqual(vault.sshBlockHasPlaintext({ login: 'root' }), true);
+  assert.strictEqual(vault.sshBlockHasPlaintext({ sudoPassword: 'sudo-secret' }), true);
   assert.strictEqual(vault.sshBlockHasPlaintext({ host: 'h' }), false);
   assert.strictEqual(vault.sshBlockHasPlaintext(null), false);
 });

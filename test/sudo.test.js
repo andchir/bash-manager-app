@@ -57,8 +57,19 @@ test('отказ sudo без запроса не запускает скрипт
   assert.match(output.join(''), /sudo -v/);
 });
 
-test('ключ SSH, пустой и многострочный пароль отклоняются до подключения', async () => {
-  for (const cfg of [{ privateKeyPath: 'key', passphrase: 'phrase', password }, { password: '' }, { password: 'a\nb' }]) {
+test('пароль sudo имеет приоритет, пароль SSH подходит только при входе по паролю', () => {
+  assert.equal(ssh.resolveSudoPassword({ password }), password);
+  assert.equal(ssh.resolveSudoPassword({ auth: 'password', password, sudoPassword: '' }), password);
+  assert.equal(ssh.resolveSudoPassword({ password, sudoPassword: ' sudo ' }), ' sudo ');
+  assert.equal(ssh.resolveSudoPassword({ auth: 'key', passphrase: 'phrase', sudoPassword: password }), password);
+});
+
+test('вход по ключу без пароля sudo, пустой и многострочный пароль отклоняются до подключения', async () => {
+  for (const cfg of [
+    { privateKeyPath: 'key', passphrase: 'phrase', password },
+    { auth: 'key', password, sudoPassword: '', passphrase: 'phrase' },
+    { password: '' }, { password: 'a\nb' }, { password, sudoPassword: 'a\nb' },
+  ]) {
     await assert.rejects(ssh.runScript({ host: 'server', login: 'user', ...cfg },
       { sudoWithPassword: true }, {}), { code: 'SUDO_PASSWORD' });
   }
@@ -68,7 +79,6 @@ test('ключ SSH, пустой и многострочный пароль от
 // локальную проверку с тестовым паролем, без повышения привилегий.
 test('SSH: sudo -v и скрипт используют одну оболочку, пароль отделён от кода и логов',
   { skip: process.platform === 'win32', timeout: 5000 }, async (t) => {
-    const cfg = { host: 'server', login: 'user', password };
     const arg = "a' b; $(id)";
     const fakeSudo = `check_sudo() {
       [[ "$1" == -S && "$2" == -p && "$4" == -v ]] || return 1
@@ -76,7 +86,14 @@ test('SSH: sudo -v и скрипт используют одну оболочк�
       IFS= read -r pw && [[ "$pw" == ${ssh.quoteShell(password)} ]] || return 1
       export VALIDATED_PID=$BASHPID
     }\n`;
-    t.mock.method(Client.prototype, 'connect', function () { this.emit('ready'); });
+    t.mock.method(Client.prototype, 'connect', function (opts) {
+      assert.equal(opts.sudoPassword, undefined);
+      if (opts.privateKey) {
+        assert.equal(opts.password, undefined);
+        assert.equal(opts.passphrase, 'key-phrase');
+      }
+      this.emit('ready');
+    });
     t.mock.method(Client.prototype, 'end', function () { this.emit('close'); });
     t.mock.method(Client.prototype, 'exec', function (cmd, opts, callback) {
       assert.ok(!cmd.includes(password));
@@ -91,7 +108,14 @@ test('SSH: sudo -v и скрипт используют одну оболочк�
       proc.on('close', (code) => channel.emit('close', code));
       callback(null, channel);
     });
-    for (const enabled of [false, true]) {
+    for (const [enabled, credentials] of [
+      [false, { password: 'ssh-only', sudoPassword: password }],
+      [true, { password }],
+      [true, { password: 'different-ssh-password', sudoPassword: password }],
+      // Заглушка connect не разбирает ключ. Используем тестовый файл вместо настоящего ключа.
+      [true, { auth: 'key', privateKeyPath: __filename, passphrase: 'key-phrase', sudoPassword: password }],
+    ]) {
+      const cfg = { host: 'server', login: 'user', ...credentials };
       const out = [];
       const err = [];
       const script = (enabled ? '[[ "$VALIDATED_PID" == "$BASHPID" ]] || exit 3\n' : '') +

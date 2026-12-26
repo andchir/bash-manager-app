@@ -248,9 +248,42 @@ async function createGroup(root, name) {
 
 async function deleteGroup(root, name) {
   assertSafeName(name);
-  const scripts = await listScripts(root, name);
-  if (scripts.length > 0) throw new RepoError('GROUP_NOT_EMPTY', 'Группа не пуста — сначала удалите скрипты');
-  await fs.promises.rmdir(path.join(root, name));
+  if (SKIP_DIRS.has(name) || name.startsWith('.')) {
+    throw new RepoError('BAD_NAME', `Недопустимое имя: ${name}`);
+  }
+  await assertRoot(root);
+  const dir = path.join(root, name);
+  // Не переходим по ссылке на другую папку при удалении её настроек.
+  const stat = await fs.promises.lstat(dir).catch((err) => {
+    if (err.code === 'ENOENT') return null;
+    throw err;
+  });
+  if (!stat?.isDirectory()) throw new RepoError('GROUP_NOT_FOUND', `Группа не найдена: ${name}`);
+
+  const entries = await fs.promises.readdir(dir, { withFileTypes: true });
+  if (entries.some((e) => e.isFile() && SCRIPT_EXTS.includes(path.extname(e.name).toLowerCase()))) {
+    throw new RepoError('GROUP_NOT_EMPTY', 'Группа не пуста — сначала удалите скрипты');
+  }
+  const blocked = () => new RepoError('GROUP_HAS_FILES', 'В папке группы есть другие файлы или подпапки. Удаление отменено.');
+  if (entries.some((e) => e.name !== GROUP_FILE || !e.isFile())) throw blocked();
+
+  const meta = path.join(dir, GROUP_FILE);
+  const backup = entries.length ? await fs.promises.readFile(meta) : null;
+  if (backup) await fs.promises.unlink(meta);
+  try {
+    await fs.promises.rmdir(dir);
+  } catch (err) {
+    // Между проверкой и удалением мог появиться новый файл. Не затираем новые настройки.
+    if (backup) {
+      try {
+        await fs.promises.writeFile(meta, backup, { flag: 'wx', mode: 0o600 });
+      } catch (restoreError) {
+        if (restoreError.code !== 'EEXIST') throw restoreError;
+      }
+    }
+    if (err.code === 'ENOTEMPTY' || err.code === 'EEXIST') throw blocked();
+    throw err;
+  }
 }
 
 async function renameGroup(root, oldName, newName) {

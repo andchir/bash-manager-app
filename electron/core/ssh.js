@@ -49,16 +49,19 @@ function usesKey(cfg) {
   return cfg.auth === 'key' || (!cfg.auth && !!cfg.privateKeyPath);
 }
 
-function checkSudoPassword(cfg) {
-  if (usesKey(cfg) || typeof cfg.password !== 'string' || !cfg.password || /[\r\n\0]/.test(cfg.password)) {
-    throw new SshError('SUDO_PASSWORD', 'Для sudo нужен вход по паролю SSH.');
+function resolveSudoPassword(cfg) {
+  // При входе по ключу в настройках может оставаться старый пароль SSH.
+  const password = cfg.sudoPassword || (usesKey(cfg) ? '' : cfg.password);
+  if (typeof password !== 'string' || !password || /[\r\n\0]/.test(password)) {
+    throw new SshError('SUDO_PASSWORD', 'Укажите пароль sudo без переносов строк в настройках SSH.');
   }
+  return password;
 }
 
 /**
  * Подключается к серверу и выполняет скрипт через `bash -s` (скрипт передаётся в stdin).
  *
- * @param {object} cfg host, port, login, password?, privateKeyPath?, passphrase?, hostKey?, timeoutMs?
+ * @param {object} cfg host, port, login, password?, privateKeyPath?, passphrase?, sudoPassword?, hostKey?, timeoutMs?
  * @param {object} run   content, args[], env{}, sudoWithPassword?
  * @param {object} hooks { onData(buf, isErr), onClose(code, signal), onNewHostKey(fp) }
  * @returns {{ close: () => void }}
@@ -66,7 +69,7 @@ function checkSudoPassword(cfg) {
 async function runScript(cfg, run, hooks) {
   if (!cfg.host) throw new SshError('NO_HOST', 'Не указан хост SSH');
   if (!cfg.login) throw new SshError('NO_LOGIN', 'Не указан логин SSH');
-  if (run.sudoWithPassword) checkSudoPassword(cfg);
+  const sudoPassword = run.sudoWithPassword ? resolveSudoPassword(cfg) : null;
   const useKey = usesKey(cfg);
   if (useKey ? !cfg.privateKeyPath : !cfg.password) {
     throw new SshError('NO_AUTH', 'Не указан ни пароль, ни путь к приватному ключу');
@@ -143,7 +146,7 @@ async function runScript(cfg, run, hooks) {
         streamRef = stream;
         stream.on('error', () => {});
         if (sudo) {
-          sudo.authenticate(stream, cfg.password, run.content || '', (d, isErr) => hooks.onData?.(d, isErr));
+          sudo.authenticate(stream, sudoPassword, run.content || '', (d, isErr) => hooks.onData?.(d, isErr));
         } else {
           stream.on('data', (d) => hooks.onData?.(d, false));
           stream.stderr.on('data', (d) => hooks.onData?.(d, true));
@@ -216,4 +219,4 @@ async function testConnection(cfg) {
   return { ok, ms: Date.now() - started, output: stdout.trim(), exitCode, newHostKey };
 }
 
-module.exports = { runScript, testConnection, setHostKeyConfirm, checkSudoPassword, SshError, quoteShell, sanitizeEnv };
+module.exports = { runScript, testConnection, setHostKeyConfirm, resolveSudoPassword, SshError, quoteShell, sanitizeEnv };

@@ -451,7 +451,7 @@ function register(win) {
         if (!sudoApproval(root, group, file, { content, meta, groupMeta }).enabled) {
           throw Object.assign(new Error('Скрипт или настройки изменены'), { code: 'SUDO_CHANGED' });
         }
-        ssh.checkSudoPassword(plain);
+        ssh.resolveSudoPassword(plain);
       }
       runner.runRemote(root, {
         runId, group, file, content,

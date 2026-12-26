@@ -79,7 +79,7 @@ async function run(win) {
 
     step('saveMetaLocked');
     doc = await api.readScript({ group: 'Интеграция', file });
-    doc.meta.ssh = { host: 'h', login: 'root', password: 'pw' };
+    doc.meta.ssh = { host: 'h', login: 'root', password: 'pw', sudoPassword: 'sudo-secret' };
     let lockedCode = null;
     let lockErr = '';
     try { await api.saveMeta({ group: 'Интеграция', file, meta: doc.meta }); }
@@ -105,6 +105,7 @@ async function run(win) {
     const ssh = after.meta.ssh || {};
     if (typeof ssh.login !== 'string' || !ssh.login.startsWith('enc1:')) throw new Error('login not encrypted');
     if (typeof ssh.password !== 'string' || !ssh.password.startsWith('enc1:')) throw new Error('password not encrypted');
+    if (!ssh.sudoPassword?.startsWith('enc1:')) throw new Error('sudo password not encrypted');
     const raw = JSON.stringify(after.meta);
     if (raw.includes('"root"') || raw.includes('"pw"')) throw new Error('plaintext leak in meta');
 
@@ -117,6 +118,9 @@ async function run(win) {
     if (!ch.status.unlocked) throw new Error('not unlocked after change');
     const after2 = await api.readScript({ group: 'Интеграция', file });
     if (!String(after2.meta.ssh.login).startsWith('enc1:')) throw new Error('reencrypt broken');
+    if (!after2.meta.ssh.sudoPassword?.startsWith('enc1:') || ssh.sudoPassword === after2.meta.ssh.sudoPassword) {
+      throw new Error('sudo password not re-encrypted');
+    }
 
     step('unlockWithNew');
     await api.vaultLock();
@@ -138,7 +142,7 @@ async function run(win) {
     const result = await win.webContents.executeJavaScript(SCRIPT, true);
     // проверки на стороне main: файлы на диске
     const metaRaw = fs.readFileSync(path.join(root, 'Интеграция', 'проверка.sh.meta.json'), 'utf8');
-    ok('meta-on-disk-encrypted', metaRaw.includes('enc1:') && !metaRaw.includes('"root"') && !metaRaw.includes('"pw"'));
+    ok('meta-on-disk-encrypted', metaRaw.includes('enc1:') && !metaRaw.includes('"root"') && !metaRaw.includes('"pw"') && !metaRaw.includes('sudo-secret'));
     const vaultRaw = fs.readFileSync(path.join(root, '.bash-manager', 'vault.json'), 'utf8');
     ok('vaultfile-no-password', !vaultRaw.includes('СуперПароль') && !vaultRaw.includes('Новый!Пароль'));
     ok('runs-dir-exists', fs.existsSync(path.join(root, '.bash-manager', 'runs')));
@@ -245,12 +249,30 @@ async function run(win) {
       target.value = 'remote';
       target.dispatchEvent(new Event('change', { bubbles: true }));
       if (sudo.closest('.hidden')) throw new Error('sudo hidden for SSH');
+      if (!find('#m-ssh-wrap').inert) throw new Error('inherited SSH fields editable');
+      find('#m-inherit').click();
+      const sudoField = find('#m-sudoPassword');
+      if (sudoField.type !== 'password' || sudoField.value) throw new Error('sudo password exposed');
+      find('#m-auth').value = 'key';
+      find('#m-auth').dispatchEvent(new Event('change', { bubbles: true }));
+      if (sudoField.closest('.hidden') || find('#m-ssh-wrap').inert) throw new Error('sudo field unavailable for key');
+      sudoField.value = 'new-sudo-secret';
+      sudoField.dispatchEvent(new Event('input', { bubbles: true }));
       sudo.click();
       document.getElementById('btn-save-script').click();
       await sleep(400);
       const script = { group: 'Интеграция', file: 'проверка.sh' };
       const saved = await api.readScript(script);
       if (!saved.sudoWithPassword || saved.meta.sudoWithPassword) throw new Error('sudo permission not local');
+      if (!saved.meta.ssh.sudoPassword?.startsWith('enc1:') || saved.meta.ssh.auth !== 'key') throw new Error('key and sudo not saved');
+      find('[data-action="clear-sudo-password"][data-prefix="m"]').click();
+      find('#btn-save-script').click();
+      await waitFor(() => find('#btn-save-script').disabled, 'clear sudo password');
+      if ((await api.readScript(script)).meta.ssh.sudoPassword) throw new Error('sudo password not cleared');
+      let missingCode;
+      try { await api.runScript({ ...script, sudoWithPassword: true }); }
+      catch (e) { missingCode = e.code; }
+      if (missingCode !== 'SUDO_PASSWORD') throw new Error('missing sudo password accepted for SSH key');
       await api.saveScript({ ...script, content: 'echo changed' });
       if ((await api.readScript(script)).sudoWithPassword) throw new Error('sudo permission survived edit');
       let staleCode;
@@ -272,15 +294,22 @@ async function run(win) {
       if (scripts.length !== 0) throw new Error('script not deleted via UI, left: ' + scripts.length);
 
       step('ui-edit-group');
-      const editBtn = document.querySelector('#sidebar [data-action="edit-group"][data-group="Интеграция"]');
+      const editBtn = document.querySelector('#sidebar [data-action="edit-group"][data-group="Группа-UI"]');
       if (!editBtn) throw new Error('edit-group button not found');
       editBtn.click();
       await sleep(300);
       if (!document.getElementById('g-title')) throw new Error('group modal did not open (edit-group broken?)');
-      document.querySelector('#modal-root [data-m="cancel"]')?.click();
-      await sleep(200);
+      const groupPassword = find('#g-sudoPassword');
+      groupPassword.value = 'group-sudo-secret';
+      groupPassword.dispatchEvent(new Event('input', { bubbles: true }));
+      find('#modal-root [data-m="ok"]').click();
+      await waitFor(() => !find('#g-title'), 'save group SSH settings');
+      const inherited = await api.readScript({ group: 'Группа-UI', file: first });
+      if (!inherited.meta.inheritSsh || !inherited.groupMeta.ssh.sudoPassword?.startsWith('enc1:') ||
+          inherited.meta.ssh.sudoPassword) throw new Error('group sudo password not inherited');
 
       step('ui-delete-group');
+      await api.saveGroupMeta({ group, meta: { title: group, ssh: { host: 'server.example' } } });
       const delG = document.querySelector('[data-action="delete-group"][data-group="Интеграция"]');
       if (!delG) throw new Error('delete-group button not found');
       delG.click();

@@ -5,7 +5,7 @@
  *
  * Мастер-пароль никогда не сохраняется в открытом виде.
  * Из него через scrypt выводится ключ (32 байта), которым
- * чувствительные поля (логин/пароль SSH, пароль ключа) шифруются
+ * чувствительные поля (логин/пароль SSH, пароль ключа и пароль sudo) шифруются
  * по AES-256-GCM. Каждое поле шифруется со своим случайным IV.
  *
  * Проверка мастер-пароля — через HMAC-верификатор (сравнение
@@ -20,7 +20,7 @@ const MAGIC = 'bash-manager/vault/v1';
 // Параметры scrypt: ~32 МиБ памяти, комфортная скорость разблокировки.
 const KDF_DEFAULTS = { N: 32768, r: 8, p: 1, keylen: 32 };
 
-const SENSITIVE_FIELDS = ['login', 'password', 'passphrase'];
+const SENSITIVE_FIELDS = ['login', 'password', 'passphrase', 'sudoPassword'];
 
 function b64(buf) {
   return Buffer.from(buf).toString('base64');

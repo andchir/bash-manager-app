@@ -142,6 +142,71 @@ function test(name, fn) {
     await assert.rejects(() => repo.renameGroup(root, 'Нет такой', 'Что-то'), /не найдена/);
   });
 
+  await test('deleteGroup удаляет пустую группу и группу только с group.json', async () => {
+    for (const group of ['Пустая', 'С_настройками']) {
+      await repo.createGroup(root, group);
+      if (group === 'С_настройками') await repo.saveGroupMeta(root, group, { title: group });
+      await repo.deleteGroup(root, group);
+      assert.ok(!fs.existsSync(path.join(root, group)));
+      await assert.rejects(repo.deleteGroup(root, group), { code: 'GROUP_NOT_FOUND' });
+    }
+  });
+
+  await test('deleteGroup сохраняет скрипты, их метаданные и настройки группы', async () => {
+    await assert.rejects(repo.deleteGroup(root, 'Постоянная'), { code: 'GROUP_NOT_EMPTY' });
+    const doc = await repo.readScript(root, 'Постоянная', 's1.sh');
+    assert.strictEqual(doc.meta.title, 'S1');
+    assert.strictEqual(doc.groupMeta.title, 'Вр');
+  });
+
+  await test('deleteGroup оставляет на месте посторонние файлы, подпапки и group.json', async () => {
+    for (const entry of ['notes.txt', '.hidden', 'backup.sh.meta.json', 'subdir']) {
+      const { name } = await repo.createGroup(root, 'group-' + entry);
+      await repo.saveGroupMeta(root, name, { title: name });
+      const file = path.join(root, name, entry);
+      if (entry === 'subdir') fs.mkdirSync(file);
+      else fs.writeFileSync(file, 'data');
+      await assert.rejects(repo.deleteGroup(root, name), { code: 'GROUP_HAS_FILES' });
+      assert.deepStrictEqual(await repo.readGroupMeta(root, name), { title: name });
+      if (entry === 'subdir') assert.ok(fs.statSync(file).isDirectory());
+      else assert.strictEqual(fs.readFileSync(file, 'utf8'), 'data');
+    }
+  });
+
+  await test('deleteGroup не принимает каталог или ссылку за файл настроек', async () => {
+    await repo.createGroup(root, 'Каталог');
+    fs.mkdirSync(path.join(root, 'Каталог', 'group.json'));
+    await assert.rejects(repo.deleteGroup(root, 'Каталог'), { code: 'GROUP_HAS_FILES' });
+    await assert.rejects(repo.deleteGroup(root, '.'), { code: 'BAD_NAME' });
+    if (process.platform === 'win32') return;
+    await repo.createGroup(root, 'Цель');
+    await repo.saveGroupMeta(root, 'Цель', { title: 'Цель' });
+    fs.symlinkSync('Цель', path.join(root, 'Ссылка'));
+    await assert.rejects(repo.deleteGroup(root, 'Ссылка'), { code: 'GROUP_NOT_FOUND' });
+    await repo.createGroup(root, 'Ссылка_внутри');
+    fs.symlinkSync('../Цель/group.json', path.join(root, 'Ссылка_внутри', 'group.json'));
+    await assert.rejects(repo.deleteGroup(root, 'Ссылка_внутри'), { code: 'GROUP_HAS_FILES' });
+    assert.strictEqual((await repo.readGroupMeta(root, 'Цель')).title, 'Цель');
+  });
+
+  await test('deleteGroup восстанавливает настройки, если перед rmdir появился файл', async () => {
+    const group = 'Новый_файл';
+    await repo.createGroup(root, group);
+    await repo.saveGroupMeta(root, group, { title: group });
+    const original = fs.promises.rmdir;
+    try {
+      fs.promises.rmdir = async (dir) => {
+        await fs.promises.writeFile(path.join(dir, 'new.txt'), 'new');
+        return original(dir);
+      };
+      await assert.rejects(repo.deleteGroup(root, group), { code: 'GROUP_HAS_FILES' });
+    } finally {
+      fs.promises.rmdir = original;
+    }
+    assert.strictEqual((await repo.readGroupMeta(root, group)).title, group);
+    assert.strictEqual(fs.readFileSync(path.join(root, group, 'new.txt'), 'utf8'), 'new');
+  });
+
   await test('пробелы в именах групп и скриптов заменяются на подчёркивания', async () => {
     await repo.createGroup(root, 'Группа с пробелами');
     assert.ok(fs.statSync(path.join(root, 'Группа_с_пробелами')).isDirectory());

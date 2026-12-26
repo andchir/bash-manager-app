@@ -699,6 +699,7 @@ const App = (() => {
     const hasLogin = isEnc(ssh.login);
     const hasPw = isEnc(ssh.password);
     const hasPass = isEnc(ssh.passphrase);
+    const hasSudo = isEnc(ssh.sudoPassword);
     const auth = ssh.auth || (ssh.privateKeyPath ? 'key' : 'password');
     const d = disabled ? 'disabled' : '';
     return `
@@ -741,6 +742,19 @@ const App = (() => {
             placeholder="${hasPass ? esc(t('meta.savedPlaceholder')) : esc(t('meta.passphrasePlaceholder'))}" class="inp" autocomplete="new-password" />
         </div>
         <div>
+          <label class="lbl" for="${prefix}-sudoPassword">${esc(t('meta.sudoPassword'))}</label>
+          <div class="flex items-center gap-2">
+            <input id="${prefix}-sudoPassword" type="password" data-secret="sudoPassword" value="" ${d}
+              placeholder="${hasSudo ? esc(t('meta.savedPlaceholder')) : esc(t('meta.sudoPlaceholder'))}"
+              class="inp flex-1" autocomplete="new-password" />
+            ${hasSudo && !disabled ? `<button type="button" data-action="clear-sudo-password" data-prefix="${prefix}"
+              title="${esc(t('meta.clearSudo'))}" aria-label="${esc(t('meta.clearSudo'))}"
+              class="px-2 py-2 rounded-lg border border-[var(--border)] text-[var(--muted)] hover:text-red-400 flex-none">${I('trash', 'w-3.5 h-3.5')}</button>` : ''}
+          </div>
+          <p data-auth-block="password" class="text-[11px] text-[var(--muted)] mt-1 ${auth === 'key' ? 'hidden' : ''}">${esc(t('meta.sudoFallback'))}</p>
+          <p data-auth-block="key" class="text-[11px] text-[var(--muted)] mt-1 ${auth === 'key' ? '' : 'hidden'}">${esc(t('meta.sudoKey'))}</p>
+        </div>
+        <div>
           <label class="lbl">${esc(t('meta.hostKey'))}</label>
           <div class="flex items-center gap-2">
             <input id="${prefix}-hostkey" type="text" readonly value="${esc(ssh.hostKey || '')}" placeholder="${esc(t('meta.hostKeyPlaceholder'))}" class="inp flex-1 opacity-70" />
@@ -766,6 +780,7 @@ const App = (() => {
       password: secret('password'),
       privateKeyPath: val('keypath'),
       passphrase: secret('passphrase'),
+      sudoPassword: secret('sudoPassword'),
       hostKey: val('hostkey') || prevSsh.hostKey || '',
     };
   }
@@ -831,7 +846,7 @@ const App = (() => {
               <input id="m-inherit" type="checkbox" ${inherit ? 'checked' : ''}/>
               ${esc(t('meta.inherit'))}${hasGroupSsh ? '' : ' ' + esc(t('meta.inheritNotSet'))}
             </label>
-            <div id="m-ssh-wrap" class="${inherit ? 'opacity-40 pointer-events-none' : ''}">
+            <div id="m-ssh-wrap" ${inherit ? 'inert' : ''} class="${inherit ? 'opacity-40 pointer-events-none' : ''}">
               ${sshFieldsHtml(ssh, 'm')}
             </div>
             <div id="m-sudo-wrap" class="mt-3 ${meta.runOn === 'remote' ? '' : 'hidden'}">
@@ -840,6 +855,7 @@ const App = (() => {
                 ${esc(t('meta.sudo'))}
               </label>
               <p class="text-[11px] text-[var(--muted)] mt-1">${esc(t('meta.sudoHint'))}</p>
+              <p id="m-sudo-inherit" class="text-[11px] text-[var(--muted)] mt-1 ${inherit ? '' : 'hidden'}">${esc(t('meta.sudoInherit'))}</p>
             </div>
           </div>
 
@@ -893,6 +909,8 @@ const App = (() => {
       $('#m-sudo-wrap', body).classList.toggle('hidden', e.target.value !== 'remote');
     });
     $('#m-inherit', body)?.addEventListener('change', (e) => {
+      $('#m-ssh-wrap', body).inert = e.target.checked;
+      $('#m-sudo-inherit', body).classList.toggle('hidden', !e.target.checked);
       $('#m-ssh-wrap', body).classList.toggle('opacity-40', e.target.checked);
       $('#m-ssh-wrap', body).classList.toggle('pointer-events-none', e.target.checked);
     });
@@ -1751,6 +1769,14 @@ const App = (() => {
           $(`#${d.prefix}-keypath`).value = f;
           if (d.prefix === 'm') setMetaDirty(true);
         }
+        return;
+      }
+      if (a === 'clear-sudo-password') {
+        const input = $(`#${d.prefix}-sudoPassword`);
+        input.value = '';
+        input.placeholder = t('meta.sudoPlaceholder');
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+        tgt.remove();
         return;
       }
       if (a === 'clear-hostkey') {
