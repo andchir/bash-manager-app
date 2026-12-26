@@ -55,13 +55,24 @@ test('Git: скрывает токен и HTTP Basic в разных фрагм�
 function fixture(t) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'bm-git-'));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  // Only Bash, Git and basic system utilities are available to the scripts.
+  for (const command of ['bash', 'git', 'cat', 'tr', 'mktemp', 'rmdir', 'env']) {
+    fs.symlinkSync('/usr/bin/' + command, path.join(root, command));
+  }
   // Emulate sudo's environment reset without changing user or gaining privileges.
   fs.writeFileSync(path.join(root, 'sudo'), `#!/bin/bash
 [[ "$1" == -u && "$2" == www-data ]] || exit 25
 shift 2
+if [[ "$1" == mktemp ]]; then
+  shift
+  dir=$(mktemp "$@") || exit 1
+  echo "$dir" >> "$HOME/target-dirs"
+  echo "$dir"
+  exit 0
+fi
 exec env -i PATH="$PATH" HOME="$HOME" GIT_CONFIG_NOSYSTEM=1 "$@"
 `, { mode: 0o700 });
-  const env = { HOME: root, PATH: root + ':/usr/bin:/bin', GIT_CONFIG_NOSYSTEM: '1' };
+  const env = { HOME: root, PATH: root, GIT_CONFIG_NOSYSTEM: '1' };
   return { root, env };
 }
 
@@ -70,18 +81,42 @@ test('Git: HTTPS-запросы из bash -s и sudo -u www-data в изолир
   const { root, env } = fixture(t);
   const { frame, args } = git.prepare(auth, 'remote', ['test arg']);
   assert.ok(!JSON.stringify(args).includes(auth.password));
+  assert.ok(!JSON.stringify(args).includes(auth.login));
+  assert.doesNotMatch(args.join(' '), /python/i);
   const script = `set -euo pipefail
 [[ "$1" == 'test arg' ]]
+if command -v python3; then exit 4; fi
 printf 'protocol=https\\nhost=git.example.org:8443\\n\\n' | git credential fill
 printf 'protocol=https\\nhost=git.example.org:8443\\n\\n' | sudo -u www-data git credential fill
+printf 'protocol=https\\nhost=GIT.EXAMPLE.ORG:8443\\n\\n' | git credential fill
 for url in http://git.example.org:8443 https://git.example.org https://git.example.org.evil:8443 https://other@git.example.org:8443; do
   if printf 'url=%s\\n\\n' "$url" | git credential fill 2>/dev/null; then exit 6; fi
 done
 `;
-  const r = spawnSync('/usr/bin/python3', args, { cwd: root, env, input: frame + script, encoding: 'utf8', timeout: 10000 });
+  const r = spawnSync('bash', args, { cwd: root, env, input: frame + script, encoding: 'utf8', timeout: 10000 });
   assert.equal(r.status, 0, r.stderr);
-  assert.equal(r.stdout.split('password=' + auth.password).length, 3);
+  assert.equal(r.stdout.split('password=' + auth.password).length, 4);
   assert.ok(!r.stderr.includes(auth.password));
+  const dir = fs.readFileSync(path.join(root, 'target-dirs'), 'utf8').trim();
+  assert.match(dir, /^\/tmp\/bm-git\.[a-zA-Z0-9]{12}$/);
+  assert.ok(!fs.existsSync(dir));
+});
+
+test('Git: после ошибки удаляются оба кэша, пароль отсутствует в env и трассировке', linux, (t) => {
+  const { root, env } = fixture(t);
+  const { frame, args } = git.prepare(auth, 'remote', []);
+  const script = `set -euxo pipefail
+echo "$BM_GIT_SOCKET" > "$HOME/socket"
+env
+sudo -u www-data git rev-parse --verify HEAD
+`;
+  const r = spawnSync('bash', args, { cwd: root, env, input: frame + script, encoding: 'utf8', timeout: 10000 });
+  assert.equal(r.status, 128, r.stderr);
+  assert.ok(!r.stderr.includes(auth.password));
+  assert.ok(!r.stdout.includes(auth.password));
+  const socket = fs.readFileSync(path.join(root, 'socket'), 'utf8').trim();
+  assert.ok(!fs.existsSync(path.dirname(socket)));
+  assert.ok(!fs.existsSync(fs.readFileSync(path.join(root, 'target-dirs'), 'utf8').trim()));
 });
 
 test('Git: локальный запуск сохраняет аргументы и маскирует пароль до записи в историю', linux, async (t) => {

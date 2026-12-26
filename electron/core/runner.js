@@ -87,8 +87,8 @@ async function runLocal(root, { runId, group, file, args, env, timeoutMs, git })
     try {
       const argv = [scriptPath, ...(args || [])];
       if (git) {
-        const { args: gitArgs, frame } = gitAuth.prepare(git, 'local', argv);
-        proc = spawn('/usr/bin/python3', gitArgs, { cwd, env: fullEnv });
+        const { args: gitArgs, frame } = gitAuth.prepare(git, 'local', argv, timeoutMs);
+        proc = spawn('bash', gitArgs, { cwd, env: fullEnv });
         proc.stdin.on('error', () => {}); // процесс мог завершиться до чтения
         proc.stdin.end(frame);
       } else {

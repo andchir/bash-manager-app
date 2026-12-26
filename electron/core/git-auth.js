@@ -57,10 +57,12 @@ function effective(meta, groupMeta) {
   return meta?.inheritGit === false ? meta.git : groupMeta?.git;
 }
 
-function prepare(auth, mode, args) {
-  const source = fs.readFileSync(path.join(__dirname, 'git-auth.py'), 'utf8');
-  const frame = JSON.stringify(auth);
-  return { args: ['-I', '-c', source, String(Buffer.byteLength(frame)), mode, ...args], frame };
+function prepare(auth, mode, args, timeoutMs) {
+  const source = fs.readFileSync(path.join(__dirname, 'git-auth.sh'), 'utf8').replace(/\r\n/g, '\n');
+  check(auth);
+  const frame = [parseHost(auth.host), auth.login, auth.password, ''].join('\n');
+  const ttl = timeoutMs > 0 ? Math.ceil(timeoutMs / 1000) + 10 : 900;
+  return { args: ['-c', source, 'bash', mode, String(ttl), ...args], frame };
 }
 
 // Hold only a possible partial match across output chunks (stdout and stderr

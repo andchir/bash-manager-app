@@ -72,7 +72,7 @@ async function runScript(cfg, run, hooks) {
   if (!cfg.login) throw new SshError('NO_LOGIN', 'Не указан логин SSH');
   const sudoPassword = run.sudoWithPassword ? resolveSudoPassword(cfg) : null;
   const args = run.args || [];
-  const git = run.git && gitAuth.prepare(run.git, 'remote', args);
+  const git = run.git && gitAuth.prepare(run.git, 'remote', args, cfg.timeoutMs);
   const useKey = usesKey(cfg);
   if (useKey ? !cfg.privateKeyPath : !cfg.password) {
     throw new SshError('NO_AUTH', 'Не указан ни пароль, ни путь к приватному ключу');
@@ -138,7 +138,7 @@ async function runScript(cfg, run, hooks) {
 
     conn.on('ready', () => {
       const input = (git ? git.frame : '') + (run.content || '');
-      const bash = git ? '/usr/bin/python3 ' + git.args.map(quoteShell).join(' ')
+      const bash = git ? 'bash ' + git.args.map(quoteShell).join(' ')
         : 'bash -s' + (args.length ? ' -- ' + args.map(quoteShell).join(' ') : '');
       const sudo = run.sudoWithPassword ? prepareSudo(bash) : null;
       const cmd = sudo ? 'bash -c ' + quoteShell(sudo.command) : bash;
