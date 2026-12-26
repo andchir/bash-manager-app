@@ -2,7 +2,7 @@
 
 /**
  * Генерация build/icon.png (512×512, прозрачный фон) для electron-builder.
- * Иконка рисуется SVG и растрируется через скрытое окно Electron.
+ * SVG рисуется на прозрачном canvas без захвата окна и полос прокрутки.
  * Запуск: npm run make-icon
  */
 
@@ -24,24 +24,28 @@ const SVG = `<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" vi
 </svg>`;
 
 app.whenReady().then(async () => {
-  const win = new BrowserWindow({
-    width: 512,
-    height: 512,
-    show: false,
-    frame: false,
-    transparent: true,
-    webPreferences: { sandbox: true },
-  });
-  const html = `<!doctype html><html><head><meta charset="utf-8"><style>html,body{margin:0;padding:0;background:transparent}</style></head>
-<body>${SVG}</body></html>`;
-  await win.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(html));
-  await new Promise((r) => setTimeout(r, 300));
-  const img = await win.capturePage();
+  const win = new BrowserWindow({ show: false, webPreferences: { sandbox: true } });
+  await win.loadURL('about:blank');
+  const src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(SVG);
+  const png = await win.webContents.executeJavaScript(`
+    (async () => {
+      const image = new Image();
+      image.src = ${JSON.stringify(src)};
+      await image.decode();
+      const canvas = document.createElement('canvas');
+      canvas.width = image.naturalWidth;
+      canvas.height = image.naturalHeight;
+      canvas.getContext('2d').drawImage(image, 0, 0);
+      return canvas.toDataURL('image/png').split(',')[1];
+    })()
+  `);
   const outDir = path.join(__dirname, '..', 'build');
   fs.mkdirSync(outDir, { recursive: true });
   const out = path.join(outDir, 'icon.png');
-  fs.writeFileSync(out, img.toPNG());
-  const size = img.getSize();
-  console.log(`Иконка записана: ${out} (${size.width}x${size.height})`);
+  fs.writeFileSync(out, Buffer.from(png, 'base64'));
+  console.log(`Иконка записана: ${out}`);
   app.exit(0);
+}).catch((error) => {
+  console.error(error);
+  app.exit(1);
 });

@@ -1,6 +1,10 @@
 # Зависимости
 node_modules/
 
+# Виртуальные окружения Python
+venv/
+.venv/
+
 # Сборка и логи
 dist/
 *.log
