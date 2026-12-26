@@ -13,6 +13,7 @@
 
 const fs = require('fs');
 const { Client } = require('ssh2');
+const { prepareSudo } = require('./sudo');
 
 let confirmHostKey = null; // (info) => Promise<boolean>, устанавливается из ipc.js
 
@@ -44,23 +45,36 @@ class SshError extends Error {
   }
 }
 
+function usesKey(cfg) {
+  return cfg.auth === 'key' || (!cfg.auth && !!cfg.privateKeyPath);
+}
+
+function checkSudoPassword(cfg) {
+  if (usesKey(cfg) || typeof cfg.password !== 'string' || !cfg.password || /[\r\n\0]/.test(cfg.password)) {
+    throw new SshError('SUDO_PASSWORD', 'Для sudo нужен вход по паролю SSH.');
+  }
+}
+
 /**
  * Подключается к серверу и выполняет скрипт через `bash -s` (скрипт передаётся в stdin).
  *
  * @param {object} cfg host, port, login, password?, privateKeyPath?, passphrase?, hostKey?, timeoutMs?
- * @param {object} run   content, args[], env{}
+ * @param {object} run   content, args[], env{}, sudoWithPassword?
  * @param {object} hooks { onData(buf, isErr), onClose(code, signal), onNewHostKey(fp) }
  * @returns {{ close: () => void }}
  */
 async function runScript(cfg, run, hooks) {
   if (!cfg.host) throw new SshError('NO_HOST', 'Не указан хост SSH');
   if (!cfg.login) throw new SshError('NO_LOGIN', 'Не указан логин SSH');
-  if (!cfg.password && !cfg.privateKeyPath) {
+  if (run.sudoWithPassword) checkSudoPassword(cfg);
+  const useKey = usesKey(cfg);
+  if (useKey ? !cfg.privateKeyPath : !cfg.password) {
     throw new SshError('NO_AUTH', 'Не указан ни пароль, ни путь к приватному ключу');
   }
 
   const conn = new Client();
   let streamRef = null;
+  let closed = false;
   let newHostKey = null;
 
   const connectPromise = new Promise((resolve, reject) => {
@@ -103,7 +117,7 @@ async function runScript(cfg, run, hooks) {
         done(false);
       },
     };
-    if (cfg.privateKeyPath) {
+    if (useKey) {
       try {
         opts.privateKey = fs.readFileSync(cfg.privateKeyPath);
       } catch (e) {
@@ -118,20 +132,29 @@ async function runScript(cfg, run, hooks) {
 
     conn.on('ready', () => {
       const argsPart = (run.args || []).map(quoteShell).join(' ');
-      const cmd = 'bash -s' + (argsPart ? ' -- ' + argsPart : '');
+      const bash = 'bash -s' + (argsPart ? ' -- ' + argsPart : '');
+      const sudo = run.sudoWithPassword ? prepareSudo(bash) : null;
+      const cmd = sudo ? 'bash -c ' + quoteShell(sudo.command) : bash;
       conn.exec(cmd, { env: sanitizeEnv(run.env) }, (err, stream) => {
         if (err) {
           reject(new SshError('EXEC', err.message));
           return;
         }
         streamRef = stream;
-        stream.on('data', (d) => hooks.onData?.(d, false));
-        stream.stderr.on('data', (d) => hooks.onData?.(d, true));
-        stream.on('close', (code, signal) => {
-          hooks.onClose?.(code, signal);
-        });
         stream.on('error', () => {});
-        stream.end(run.content || '');
+        if (sudo) {
+          sudo.authenticate(stream, cfg.password, run.content || '', (d, isErr) => hooks.onData?.(d, isErr));
+        } else {
+          stream.on('data', (d) => hooks.onData?.(d, false));
+          stream.stderr.on('data', (d) => hooks.onData?.(d, true));
+          stream.end(run.content || '');
+        }
+        stream.on('close', (code, signal) => {
+          if (closed) return;
+          closed = true;
+          hooks.onClose?.(code, signal);
+          conn.end();
+        });
         resolve({ close: () => closeAll() });
       });
     });
@@ -139,7 +162,8 @@ async function runScript(cfg, run, hooks) {
       reject(new SshError('CONNECT', err.message));
     });
     conn.on('close', () => {
-      hooks.onClose?.(undefined, 'CLOSED');
+      if (!closed) hooks.onClose?.(undefined, 'CLOSED');
+      closed = true;
     });
     try {
       conn.connect(opts);
@@ -192,4 +216,4 @@ async function testConnection(cfg) {
   return { ok, ms: Date.now() - started, output: stdout.trim(), exitCode, newHostKey };
 }
 
-module.exports = { runScript, testConnection, setHostKeyConfirm, SshError, quoteShell, sanitizeEnv };
+module.exports = { runScript, testConnection, setHostKeyConfirm, checkSudoPassword, SshError, quoteShell, sanitizeEnv };

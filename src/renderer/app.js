@@ -106,16 +106,15 @@ const App = (() => {
     tab: 'editor',
     search: '',
     saving: false,
-    run: null, // { runId, target, status, code, startedAt }
+    outputs: new Map(), // [корневая папка, группа] → файл → последний запуск
+    running: null, // выполняющийся скрипт может быть не выбран
+    pendingEvents: null,
     history: [],
     historyFilter: 'script',
   };
 
   let editor = null;
   let metaDirty = false; // менялась ли форма меты с момента сохранения
-  let ansi = null;
-  const outputBox = document.createElement('div');
-  outputBox.className = 'font-mono text-[13px] leading-5 text-slate-200 whitespace-pre-wrap break-words';
   let runTimer = null;
 
   // ------------------------- toasts -------------------------
@@ -557,7 +556,7 @@ const App = (() => {
         <div class="flex-1"></div>
         <button id="btn-save-script" data-action="save-script" ${S.saving || !dirty ? 'disabled' : ''}
           class="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium border border-[var(--border)] text-[var(--text)] hover:bg-[var(--hover)] disabled:opacity-40">${I('save', 'w-3.5 h-3.5')} ${esc(t('common.save'))}</button>
-        ${S.run?.status === 'running'
+        ${selectedRun()?.status === 'running'
           ? `<button data-action="kill-run" class="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-red-600/90 hover:bg-red-500 text-white">${I('square', 'w-3.5 h-3.5')} ${esc(t('common.stop'))}</button>`
           : `<button data-action="run-script" class="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-brand-600 hover:bg-brand-500 text-white">${I('play', 'w-3.5 h-3.5')} ${esc(t('common.run'))}</button>`}
       </div>
@@ -577,7 +576,7 @@ const App = (() => {
       <button data-action="switch-tab" data-tab="${id}"
         class="flex items-center gap-1.5 px-3 py-2 rounded-t-lg text-xs font-medium border-b-2 transition-colors ${active ? 'text-[var(--accent)] border-brand-500 bg-brand-500/5' : 'text-[var(--muted)] border-transparent hover:text-[var(--text)]'}">
         ${I(icon, 'w-3.5 h-3.5')} ${label}
-        ${id === 'output' && S.run?.status === 'running' ? '<span class="w-1.5 h-1.5 rounded-full bg-brand-400 anim-pulse-dot"></span>' : ''}
+        ${id === 'output' && selectedRun()?.status === 'running' ? '<span class="w-1.5 h-1.5 rounded-full bg-brand-400 anim-pulse-dot"></span>' : ''}
       </button>`;
   }
 
@@ -602,8 +601,16 @@ const App = (() => {
 
   // ------------------------- вывод -------------------------
 
+  function groupKey(group = S.activeGroup) {
+    return JSON.stringify([S.rootDir, group]);
+  }
+
+  function selectedRun() {
+    return S.outputs.get(groupKey())?.get(S.activeScript);
+  }
+
   function renderOutputTab(body) {
-    const r = S.run;
+    const r = selectedRun();
     body.innerHTML = `
       <div class="flex-none flex items-center gap-2 mb-2 flex-wrap">
         ${r ? `
@@ -611,43 +618,78 @@ const App = (() => {
             ${r.status === 'running' ? esc(t('output.running')) : r.code === 0 ? esc(t('output.success')) : r.code === null ? esc(t('output.stopped')) : esc(t('output.errorCode', { code: r.code }))}
           </span>
           <span class="text-xs text-[var(--muted)]" title="${esc(r.target)}">${esc(t('detail.target'))} ${esc(r.target)}</span>
-          <span id="run-elapsed" class="text-xs text-[var(--muted)]">${r.status === 'running' ? '…' : fmtDur(r.durationMs)}</span>
+          <span id="run-elapsed" class="text-xs text-[var(--muted)]">${fmtDur(r.status === 'running' ? Date.now() - r.startedAt : r.durationMs)}</span>
         ` : `<span class="text-xs text-[var(--muted)]">${esc(t('output.notRun'))}</span>`}
         <div class="flex-1"></div>
         <button data-action="clear-output" class="px-2.5 py-1.5 rounded-lg text-xs border border-[var(--border)] text-[var(--muted)] hover:text-[var(--text)] hover:bg-[var(--hover)]">${esc(t('output.clear'))}</button>
         <button data-action="copy-output" class="px-2.5 py-1.5 rounded-lg text-xs border border-[var(--border)] text-[var(--muted)] hover:text-[var(--text)] hover:bg-[var(--hover)] flex items-center gap-1">${I('copy', 'w-3 h-3')} ${esc(t('output.copy'))}</button>
       </div>
       <div class="flex-1 min-h-0 overflow-y-auto rounded-xl border border-slate-800 bg-[#0a1120] p-3 output-text" id="output-scroll"></div>`;
-    $('#output-scroll').appendChild(outputBox);
+    if (!r) return;
+    const sc = $('#output-scroll', body);
+    sc.dataset.runId = r.runId;
+    sc.innerHTML = '<div id="output-text" class="font-mono text-[13px] leading-5 text-slate-200 whitespace-pre-wrap break-words"></div>';
+    r.ansi = createAnsiRenderer();
+    $('#output-text', sc).innerHTML = r.ansi.render(r.output);
+    sc.scrollTop = sc.scrollHeight;
   }
 
-  function startRun(runId, target) {
-    stopElapsed();
-    ansi = createAnsiRenderer();
-    outputBox.innerHTML = '';
-    S.run = { runId, target, status: 'running', code: null, startedAt: Date.now() };
-    S.tab = 'output';
-    renderDetail();
+  function startRun(groupOutputs, file, runId, target) {
+    const run = { runId, target, status: 'running', code: null, startedAt: Date.now(), output: '' };
+    groupOutputs.set(file, run);
+    S.running = run;
+    if (selectedRun() === run) {
+      S.tab = 'output';
+      renderDetail();
+    }
     runTimer = setInterval(() => {
       const el = $('#run-elapsed');
-      if (el && S.run) el.textContent = fmtDur(Date.now() - S.run.startedAt);
+      if (el && $('#output-scroll')?.dataset.runId === run.runId) el.textContent = fmtDur(Date.now() - run.startedAt);
     }, 500);
   }
 
-  function stopElapsed() {
-    if (runTimer) clearInterval(runTimer);
-    runTimer = null;
+  function appendOutput(run, chunk) {
+    run.output += chunk;
+    // Ограничиваем исходный текст, чтобы не обрезать HTML внутри тега.
+    const trimmed = run.output.length > 400000;
+    if (trimmed) run.output = run.output.slice(-300000);
+    const sc = $('#output-scroll');
+    if (sc?.dataset.runId !== run.runId) return;
+    const box = $('#output-text', sc);
+    if (trimmed) {
+      run.ansi = createAnsiRenderer();
+      box.innerHTML = run.ansi.render(run.output);
+    } else {
+      box.insertAdjacentHTML('beforeend', run.ansi.render(chunk));
+    }
+    sc.scrollTop = sc.scrollHeight;
   }
 
-  function appendOutput(chunk, isErr) {
-    if (!S.run) return;
-    const html = ansi.render(chunk);
-    outputBox.insertAdjacentHTML('beforeend', html);
-    if (outputBox.innerHTML.length > 400000) {
-      outputBox.innerHTML = outputBox.innerHTML.slice(-300000);
+  function handleRunEvent(p) {
+    if (S.pendingEvents) {
+      S.pendingEvents.push(p);
+      return;
     }
-    const sc = $('#output-scroll');
-    if (sc) sc.scrollTop = sc.scrollHeight;
+    const run = S.running;
+    if (!run || p.runId !== run.runId) return;
+    if ('chunk' in p) return appendOutput(run, p.chunk);
+    run.status = 'done';
+    run.code = p.code;
+    run.durationMs = p.durationMs;
+    S.running = null;
+    clearInterval(runTimer);
+    runTimer = null;
+    if (selectedRun() === run) renderDetail();
+    loadHistory();
+    if (p.code === 0) {
+      toast('success', t('run.finishedOk', { dur: fmtDur(p.durationMs) }));
+      notify(t('app.title'), t('run.notifyOk'));
+    } else if (p.code === null) {
+      toast('warn', t('run.stoppedToast'));
+    } else {
+      toast('error', t('run.finishedErr', { code: p.code }));
+      notify(t('app.title'), t('run.notifyErr', { code: p.code }));
+    }
   }
 
   // ------------------------- метаданные скрипта -------------------------
@@ -785,12 +827,19 @@ const App = (() => {
               <h3 class="text-sm font-semibold text-[var(--text)]">${esc(t('meta.sshSection'))}</h3>
               <span class="text-[11px] text-[var(--muted)]">${esc(t('meta.sshHint'))}</span>
             </div>
-            <label class="flex items-center gap-2 text-sm text-[var(--text)] cursor-pointer mb-3 ${hasGroupSsh ? '' : 'opacity-50 pointer-events-none'}">
+            <label class="flex items-center gap-2 text-sm text-[var(--text)] cursor-pointer mb-3">
               <input id="m-inherit" type="checkbox" ${inherit ? 'checked' : ''}/>
               ${esc(t('meta.inherit'))}${hasGroupSsh ? '' : ' ' + esc(t('meta.inheritNotSet'))}
             </label>
             <div id="m-ssh-wrap" class="${inherit ? 'opacity-40 pointer-events-none' : ''}">
               ${sshFieldsHtml(ssh, 'm')}
+            </div>
+            <div id="m-sudo-wrap" class="mt-3 ${meta.runOn === 'remote' ? '' : 'hidden'}">
+              <label class="flex items-center gap-2 text-sm text-[var(--text)] cursor-pointer">
+                <input id="m-sudo" type="checkbox" ${S.doc?.sudoWithPassword ? 'checked' : ''}/>
+                ${esc(t('meta.sudo'))}
+              </label>
+              <p class="text-[11px] text-[var(--muted)] mt-1">${esc(t('meta.sudoHint'))}</p>
             </div>
           </div>
 
@@ -840,6 +889,9 @@ const App = (() => {
     body.addEventListener('change', onFieldChange);
     // переключение типа авторизации
     $('#m-auth', body)?.addEventListener('change', () => toggleAuthBlocks('m'));
+    $('#m-runon', body).addEventListener('change', (e) => {
+      $('#m-sudo-wrap', body).classList.toggle('hidden', e.target.value !== 'remote');
+    });
     $('#m-inherit', body)?.addEventListener('change', (e) => {
       $('#m-ssh-wrap', body).classList.toggle('opacity-40', e.target.checked);
       $('#m-ssh-wrap', body).classList.toggle('pointer-events-none', e.target.checked);
@@ -897,8 +949,13 @@ const App = (() => {
   async function saveMeta(silent = false) {
     try {
       const meta = collectMetaForm();
-      await api.saveMeta({ group: S.activeGroup, file: S.activeScript, meta });
-      S.doc.meta = meta;
+      const sudoWithPassword = meta.runOn === 'remote' && $('#m-sudo').checked;
+      const saved = await api.saveMeta({
+        group: S.activeGroup, file: S.activeScript, meta, sudoWithPassword,
+        sudoContent: sudoWithPassword ? S.doc.content : undefined,
+      });
+      S.doc.meta = saved.meta;
+      S.doc.sudoWithPassword = sudoWithPassword;
       setMetaDirty(false);
       if (!silent) toast('success', t('meta.saved'));
       await loadScripts();
@@ -1112,6 +1169,7 @@ const App = (() => {
           if (!okDel) return;
           try {
             await api.deleteGroup(groupName);
+            S.outputs.delete(groupKey(groupName));
             toast('success', t('group.deleted'));
             if (S.activeGroup === groupName) { S.activeGroup = null; S.activeScript = null; S.doc = null; }
             await loadGroups();
@@ -1134,8 +1192,11 @@ const App = (() => {
             await api.saveGroupMeta({ group: groupName, meta });
             let renamed = false;
             if (newName !== groupName) {
-              await api.renameGroup({ group: groupName, newName });
-              if (S.activeGroup === groupName) S.activeGroup = newName;
+              const { name } = await api.renameGroup({ group: groupName, newName });
+              const outputs = S.outputs.get(groupKey(groupName));
+              S.outputs.delete(groupKey(groupName));
+              if (outputs) S.outputs.set(groupKey(name), outputs);
+              if (S.activeGroup === groupName) S.activeGroup = name;
               renamed = true;
             }
             close();
@@ -1215,15 +1276,24 @@ const App = (() => {
 
   async function runScript(fileArg) {
     const file = fileArg || S.activeScript;
+    const group = S.activeGroup;
+    const key = groupKey(group);
     if (!file) return;
-    if (S.run?.status === 'running') {
+    if (S.running || S.pendingEvents) {
       toast('warn', t('run.waitFinish'));
       return;
     }
     if (file !== S.activeScript) await selectScript(file);
+    if (key !== groupKey() || file !== S.activeScript) return;
     if (editor?.isDirty() || metaDirty) {
+      const hadSudo = editor?.isDirty() && S.doc?.sudoWithPassword;
       const okSave = await saveAll();
       if (!okSave) return;
+      if (hadSudo && !S.doc.sudoWithPassword) {
+        S.tab = 'meta';
+        renderDetail();
+        return;
+      }
     }
     const meta = S.doc?.meta || {};
     if (meta.runOn === 'remote' && !S.vault.unlocked) {
@@ -1232,15 +1302,26 @@ const App = (() => {
       showLockOverlay();
       return;
     }
+    if (key !== groupKey() || file !== S.activeScript) return;
+    const sudoWithPassword = S.doc.sudoWithPassword;
     collectArgsModal(meta, async ({ argv, env }) => {
+      if (S.running || S.pendingEvents) return toast('warn', t('run.waitFinish'));
+      const groupOutputs = S.outputs.get(key) || new Map();
+      S.outputs.set(key, groupOutputs);
+      // Быстрый процесс может выдать текст до ответа на вызов IPC.
+      S.pendingEvents = [];
       try {
-        const { runId, target } = await api.runScript({ group: S.activeGroup, file, args: argv, env });
-        startRun(runId, target);
+        const { runId, target } = await api.runScript({ group, file, args: argv, env, sudoWithPassword });
+        startRun(groupOutputs, file, runId, target);
+        const pending = S.pendingEvents;
+        S.pendingEvents = null;
+        for (const event of pending) handleRunEvent(event);
       } catch (e) {
+        S.pendingEvents = null;
         if (e.code === 'LOCKED') {
           S.locked = true;
           showLockOverlay();
-        } else if (e.code === 'NO_SSH') {
+        } else if (e.code === 'NO_SSH' || e.code === 'SUDO_PASSWORD') {
           toast('error', errMsg(e));
           S.tab = 'meta';
           renderDetail();
@@ -1435,7 +1516,10 @@ const App = (() => {
 
   async function reloadDoc() {
     if (!S.activeGroup || !S.activeScript) return;
-    const doc = await api.readScript({ group: S.activeGroup, file: S.activeScript });
+    const file = S.activeScript;
+    const key = groupKey();
+    const doc = await api.readScript({ group: S.activeGroup, file });
+    if (file !== S.activeScript || key !== groupKey()) return;
     S.doc = doc;
     editor.setValue(doc.content);
     editor.setFontSize(S.settings.fontSize);
@@ -1456,7 +1540,14 @@ const App = (() => {
     if (!S.activeScript || S.saving || !editor?.isDirty()) return false;
     S.saving = true;
     try {
-      await api.saveScript({ group: S.activeGroup, file: S.activeScript, content: editor.getValue() });
+      const content = editor.getValue();
+      await api.saveScript({ group: S.activeGroup, file: S.activeScript, content });
+      S.doc.content = content;
+      if (S.doc.sudoWithPassword) {
+        S.doc.sudoWithPassword = false;
+        if ($('#m-sudo')) $('#m-sudo').checked = false;
+        toast('warn', t('meta.sudoChanged'));
+      }
       editor.markSaved();
       $('#dirty-dot')?.classList.add('hidden');
       await loadScripts();
@@ -1571,10 +1662,7 @@ const App = (() => {
         try {
           const res = await api.createGroup(name);
           await loadGroups();
-          S.activeGroup = res?.name || name.trim();
-          await loadGroupMeta();
-          await loadScripts();
-          renderSidebar(); renderList(); renderDetail();
+          await selectGroup(res?.name || name.trim());
         } catch (err) { toast('error', err.message); }
         return;
       }
@@ -1585,6 +1673,7 @@ const App = (() => {
         if (!okDel) return;
         try {
           await api.deleteGroup(d.group);
+          S.outputs.delete(groupKey(d.group));
           toast('success', t('group.deleted'));
           if (S.activeGroup === d.group) { S.activeGroup = null; S.activeScript = null; S.doc = null; }
           await loadGroups();
@@ -1614,7 +1703,9 @@ const App = (() => {
         const okDel = await confirmDialog(esc(t('confirm.deleteScript', { file: d.file })), { danger: true, okText: t('common.delete') });
         if (!okDel) return;
         try {
+          const outputs = S.outputs.get(groupKey());
           await api.deleteScript({ group: S.activeGroup, file: d.file });
+          outputs?.delete(d.file);
           if (S.activeScript === d.file) { S.activeScript = null; S.doc = null; }
           await loadScripts();
           renderList(); renderDetail();
@@ -1624,12 +1715,23 @@ const App = (() => {
       }
       if (a === 'save-script') return saveAll();
       if (a === 'run-script') { e.stopPropagation(); return runScript(d.file); }
-      if (a === 'kill-run') { if (S.run) api.killRun(S.run.runId).catch(() => {}); return; }
+      if (a === 'kill-run') {
+        const run = selectedRun();
+        if (run?.status === 'running') api.killRun(run.runId).catch(() => {});
+        return;
+      }
       if (a === 'switch-tab') { S.tab = d.tab; renderDetail(); return; }
       if (a === 'back-to-list') { document.body.dataset.pane = 'list'; return; }
-      if (a === 'clear-output') { outputBox.innerHTML = ''; return; }
+      if (a === 'clear-output') {
+        const run = selectedRun();
+        if (run) {
+          run.output = '';
+          renderOutputTab($('#tab-body'));
+        }
+        return;
+      }
       if (a === 'copy-output') {
-        navigator.clipboard?.writeText(outputBox.textContent || '').then(
+        navigator.clipboard?.writeText($('#output-text')?.textContent || '').then(
           () => toast('success', t('output.copied')),
           () => toast('error', t('output.copyFailed')),
         );
@@ -1674,30 +1776,8 @@ const App = (() => {
     });
     window.addEventListener('resize', debounce(updateLayoutMode, 120));
 
-    api.onRunOutput((p) => {
-      if (S.run && p.runId === S.run.runId) appendOutput(p.chunk, p.isErr);
-    });
-    api.onRunStarted((p) => {
-      if (S.run && p.runId === S.run.runId && S.tab === 'output') renderDetail();
-    });
-    api.onRunExit((p) => {
-      if (!S.run || p.runId !== S.run.runId) return;
-      S.run.status = 'done';
-      S.run.code = p.code;
-      S.run.durationMs = p.durationMs;
-      stopElapsed();
-      renderDetail();
-      loadHistory();
-      if (p.code === 0) {
-        toast('success', t('run.finishedOk', { dur: fmtDur(p.durationMs) }));
-        notify(t('app.title'), t('run.notifyOk'));
-      } else if (p.code === null) {
-        toast('warn', t('run.stoppedToast'));
-      } else {
-        toast('error', t('run.finishedErr', { code: p.code }));
-        notify(t('app.title'), t('run.notifyErr', { code: p.code }));
-      }
-    });
+    api.onRunOutput(handleRunEvent);
+    api.onRunExit(handleRunEvent);
     api.onVaultLocked(() => {
       S.vault.unlocked = false;
       S.locked = true;

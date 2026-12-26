@@ -114,7 +114,7 @@ async function runLocal(root, { runId, group, file, args, env, timeoutMs }) {
   });
 }
 
-async function runRemote(root, { runId, group, file, content, args, env, sshCfg, timeoutMs, persistHostKey }) {
+async function runRemote(root, { runId, group, file, content, args, env, sshCfg, sudoWithPassword, timeoutMs, persistHostKey }) {
   const startedAt = new Date();
   let buf = Buffer.alloc(0);
   let finished = false;
@@ -143,7 +143,7 @@ async function runRemote(root, { runId, group, file, content, args, env, sshCfg,
   try {
     handle = await ssh.runScript(
       { ...sshCfg, timeoutMs },
-      { content, args, env },
+      { content, args, env, sudoWithPassword },
       {
         onData: (d, isErr) => {
           if (buf.length < MAX_LOG_BYTES) buf = Buffer.concat([buf, d]);

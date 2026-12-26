@@ -177,14 +177,90 @@ async function run(win) {
       const groups = await api.listGroups();
       if (!groups.some((g) => g.name === 'Группа-UI')) throw new Error('group not created via UI');
 
+      step('ui-script-output');
+      const group = 'Интеграция';
+      const first = 'проверка.sh';
+      const second = (await api.createScript({ group, name: 'второй' })).file;
+      await api.saveScript({ group, file: second, content: 'echo BEFORE; sleep 1; echo AFTER; exit 7' });
+
       step('ui-select-group');
       const gItem = document.querySelector('[data-action="select-group"][data-group="Интеграция"]');
       if (!gItem) throw new Error('sidebar group item not found');
       gItem.click();
       await sleep(400);
 
+      const find = (selector) => document.querySelector(selector);
+      const waitFor = async (fn, label) => {
+        for (let i = 0; i < 100; i++) {
+          if (fn()) return;
+          await sleep(50);
+        }
+        throw new Error('timeout: ' + label);
+      };
+      const select = async (file) => {
+        find('[data-action="select-script"][data-file="' + file + '"]').click();
+        await waitFor(() => find('#detail span[title="' + file + '"]'), file);
+      };
+      const output = () => find('#output-scroll')?.textContent.trim();
+      const running = () => !!find('#detail [data-action="kill-run"]');
+      const run = () => find('#detail [data-action="run-script"]').click();
+      await select(second);
+      run();
+      await waitFor(() => running() && output() === 'BEFORE', 'first chunk');
+      await select(first);
+      if (running() || output() !== '' || find('#run-elapsed')) throw new Error('output leaked to idle script');
+      await sleep(1200);
+      if (output() !== '' || find('#run-elapsed')) throw new Error('background output leaked');
+      run();
+      await waitFor(() => !running() && output() === 'env=значение', 'first script output');
+      await select(second);
+      if (output() !== 'BEFORE\\nAFTER' || !find('#tab-body').textContent.includes(window.t('output.errorCode', { code: 7 }))) throw new Error('background output lost');
+      find('[data-action="clear-output"]').click();
+      if (output()) throw new Error('clear failed');
+      await select(first);
+      if (output() !== 'env=значение') throw new Error('clear affected another script');
+      const prevRun = find('#output-scroll').dataset.runId;
+      run();
+      await waitFor(() => !running() && output() === 'env=значение' && find('#output-scroll').dataset.runId !== prevRun, 'repeat run');
+      await select(second);
+      if (output() !== '') throw new Error('cleared output restored');
+      await select(first);
+      await api.deleteScript({ group, file: second });
+      await api.createScript({ group: 'Группа-UI', name: first });
+      find('[data-action="select-group"][data-group="Группа-UI"]').click();
+      await waitFor(() => !find('#tab-body') && !find('[data-file="второй.sh"]'), 'other group');
+      await select(first);
+      if (output() !== '' || find('#run-elapsed')) throw new Error('output leaked across groups');
+      find('[data-action="select-group"][data-group="Интеграция"]').click();
+      await waitFor(() => !find('#tab-body'), 'original group');
+      await select(first);
+      if (output() !== 'env=значение') throw new Error('output lost on group switch');
+
+      step('ui-sudo');
+      document.querySelector('[data-tab="meta"]').click();
+      await sleep(150);
+      const target = document.getElementById('m-runon');
+      const sudo = document.getElementById('m-sudo');
+      if (sudo.checked || !sudo.closest('.hidden')) throw new Error('sudo enabled for local script');
+      target.value = 'remote';
+      target.dispatchEvent(new Event('change', { bubbles: true }));
+      if (sudo.closest('.hidden')) throw new Error('sudo hidden for SSH');
+      sudo.click();
+      document.getElementById('btn-save-script').click();
+      await sleep(400);
+      const script = { group: 'Интеграция', file: 'проверка.sh' };
+      const saved = await api.readScript(script);
+      if (!saved.sudoWithPassword || saved.meta.sudoWithPassword) throw new Error('sudo permission not local');
+      await api.saveScript({ ...script, content: 'echo changed' });
+      if ((await api.readScript(script)).sudoWithPassword) throw new Error('sudo permission survived edit');
+      let staleCode;
+      try {
+        await api.saveMeta({ ...script, meta: saved.meta, sudoWithPassword: true, sudoContent: saved.content });
+      } catch (e) { staleCode = e.code; }
+      if (staleCode !== 'SUDO_CHANGED') throw new Error('stale sudo approval accepted');
+
       step('ui-delete-script');
-      const delBtn = document.querySelector('[data-action="delete-script"]');
+      const delBtn = document.querySelector('[data-action="delete-script"][data-file="проверка.sh"]');
       if (!delBtn) throw new Error('delete button not found');
       delBtn.click();
       await sleep(250);
@@ -220,11 +296,13 @@ async function run(win) {
     })()`;
     const ui = await win.webContents.executeJavaScript(SCRIPT_UI, true);
     ok('ui-new-group', ui.steps.includes('ui-new-group'));
+    ok('ui-script-output', ui.steps.includes('ui-script-output'));
+    ok('ui-sudo', ui.steps.includes('ui-sudo'));
     ok('ui-delete-script', ui.steps.includes('ui-delete-script'));
     ok('ui-edit-group', ui.steps.includes('ui-edit-group'));
     ok('ui-delete-group', ui.steps.includes('ui-delete-group'));
 
-    console.log('SELFTEST_PASS', JSON.stringify({ steps: result.steps.length + 9 }));
+    console.log('SELFTEST_PASS', JSON.stringify({ steps: result.steps.length + 11 }));
     return true;
   } catch (e) {
     console.error('SELFTEST_FAIL:', e.message);

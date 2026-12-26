@@ -142,6 +142,17 @@ function effectiveSsh(meta, groupMeta) {
   return { ...(meta?.ssh || {}) };
 }
 
+// Разрешение хранится только на этом устройстве. Обновление репозитория
+// не должно автоматически разрешать sudo для нового кода или другого хоста.
+function sudoApproval(root, group, file, { content, meta, groupMeta }) {
+  const { host, port, login } = effectiveSsh(meta, groupMeta);
+  const id = vault.sha256hex(JSON.stringify([root, group, file]));
+  const digest = vault.sha256hex(JSON.stringify([
+    content, host, port || 22, login, groupMeta?.env, meta?.env, meta?.args,
+  ]));
+  return { id, digest, enabled: state.settings.sudoScripts?.[id] === digest };
+}
+
 async function persistHostKey(group, file, fp) {
   try {
     if (!state.rootDir) return;
@@ -351,9 +362,10 @@ function register(win) {
   handle('repo:listScripts', async (group) => repo.listScripts(requireRoot(), group));
 
   handle('repo:readScript', async ({ group, file }) => {
-    const data = await repo.readScript(requireRoot(), group, file);
+    const root = requireRoot();
+    const data = await repo.readScript(root, group, file);
     // Не отдаём дешифрованные поля — отдаём как есть (enc1:...)
-    return data;
+    return { ...data, sudoWithPassword: sudoApproval(root, group, file, data).enabled };
   });
 
   handle('repo:saveScript', async ({ group, file, content }) => {
@@ -371,15 +383,30 @@ function register(win) {
     return true;
   });
 
-  handle('repo:saveMeta', async ({ group, file, meta }) => {
+  handle('repo:saveMeta', async ({ group, file, meta, sudoWithPassword, sudoContent }) => {
     const key = state.key;
     const hadPlain = vault.sshBlockHasPlaintext(meta?.ssh);
     if (hadPlain && !key) {
       throw Object.assign(new Error('Для сохранения SSH-доступа разблокируйте хранилище'), { code: 'LOCKED' });
     }
     if (meta?.ssh && key) meta = { ...meta, ssh: vault.encryptSshBlock(key, meta.ssh) };
-    await repo.saveMeta(requireRoot(), group, file, meta);
-    return { savedAt: new Date().toISOString() };
+    const root = requireRoot();
+    let approval;
+    if (sudoWithPassword === true && meta.runOn === 'remote') {
+      const { content, groupMeta } = await repo.readScript(root, group, file);
+      if (content !== sudoContent) throw Object.assign(new Error('Скрипт изменён'), { code: 'SUDO_CHANGED' });
+      approval = sudoApproval(root, group, file, { content, groupMeta, meta });
+    }
+    await repo.saveMeta(root, group, file, meta);
+    if (approval || (sudoWithPassword === false && state.settings.sudoScripts)) {
+      const id = approval?.id || vault.sha256hex(JSON.stringify([root, group, file]));
+      const sudoScripts = { ...state.settings.sudoScripts };
+      if (approval) sudoScripts[id] = approval.digest;
+      else delete sudoScripts[id];
+      settingsStore.save(app, { ...state.settings, sudoScripts });
+      state.settings.sudoScripts = sudoScripts;
+    }
+    return { savedAt: new Date().toISOString(), meta };
   });
 
   handle('repo:readGroupMeta', async (group) => repo.readGroupMeta(requireRoot(), group));
@@ -404,7 +431,7 @@ function register(win) {
 
   // ---------- запуск ----------
 
-  handle('run:script', async ({ group, file, args, env }) => {
+  handle('run:script', async ({ group, file, args, env, sudoWithPassword = false }) => {
     const root = requireRoot();
     const { content, meta, groupMeta } = await repo.readScript(root, group, file);
     const runOn = meta?.runOn === 'remote' ? 'remote' : 'local';
@@ -420,11 +447,18 @@ function register(win) {
       }
       const key = requireUnlocked();
       const plain = vault.decryptSshBlock(key, sshBlock);
+      if (sudoWithPassword) {
+        if (!sudoApproval(root, group, file, { content, meta, groupMeta }).enabled) {
+          throw Object.assign(new Error('Скрипт или настройки изменены'), { code: 'SUDO_CHANGED' });
+        }
+        ssh.checkSudoPassword(plain);
+      }
       runner.runRemote(root, {
         runId, group, file, content,
         args: args || [],
         env: fullEnv,
         sshCfg: plain,
+        sudoWithPassword,
         timeoutMs,
         persistHostKey: (fp) => persistHostKey(group, file, fp),
       });
