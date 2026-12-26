@@ -8,6 +8,7 @@
 const { spawn } = require('child_process');
 const path = require('path');
 const ssh = require('./ssh');
+const gitAuth = require('./git-auth');
 const history = require('./history');
 
 const MAX_LOG_BYTES = 2 * 1024 * 1024; // храним в журнале максимум 2 МиБ вывода
@@ -44,7 +45,7 @@ function makeKillTimer(proc, conn, timeoutMs, onTimeout) {
   };
 }
 
-async function runLocal(root, { runId, group, file, args, env, timeoutMs }) {
+async function runLocal(root, { runId, group, file, args, env, timeoutMs, git }) {
   const scriptPath = path.join(root, group, file);
   const cwd = path.join(root, group);
   const fullEnv = { ...process.env, ...(env || {}) };
@@ -55,10 +56,15 @@ async function runLocal(root, { runId, group, file, args, env, timeoutMs }) {
     let buf = Buffer.alloc(0);
     let finished = false;
     let timer = null;
+    const output = gitAuth.filterOutput(git, (d, isErr) => {
+      if (buf.length < MAX_LOG_BYTES) buf = Buffer.concat([buf, d]);
+      emit('run:output', { runId, chunk: d.toString('utf8'), isErr });
+    });
 
     const finish = async (code, signal) => {
       if (finished) return;
       finished = true;
+      output.flush();
       timer?.clear();
       runs.delete(runId);
       const durationMs = Date.now() - startedAt.getTime();
@@ -79,19 +85,23 @@ async function runLocal(root, { runId, group, file, args, env, timeoutMs }) {
     };
 
     try {
-      proc = spawn('bash', [scriptPath, ...(args || [])], { cwd, env: fullEnv, stdio: ['ignore', 'pipe', 'pipe'] });
+      const argv = [scriptPath, ...(args || [])];
+      if (git) {
+        const { args: gitArgs, frame } = gitAuth.prepare(git, 'local', argv);
+        proc = spawn('/usr/bin/python3', gitArgs, { cwd, env: fullEnv });
+        proc.stdin.on('error', () => {}); // процесс мог завершиться до чтения
+        proc.stdin.end(frame);
+      } else {
+        proc = spawn('bash', argv, { cwd, env: fullEnv, stdio: ['ignore', 'pipe', 'pipe'] });
+      }
     } catch (e) {
       emit('run:output', { runId, chunk: `Не удалось запустить: ${e.message}\n`, isErr: true });
       finish(127, null);
       return;
     }
 
-    const onData = (d, isErr) => {
-      if (buf.length < MAX_LOG_BYTES) buf = Buffer.concat([buf, d]);
-      emit('run:output', { runId, chunk: d.toString('utf8'), isErr });
-    };
-    proc.stdout.on('data', (d) => onData(d, false));
-    proc.stderr.on('data', (d) => onData(d, true));
+    proc.stdout.on('data', (d) => output.write(d, false));
+    proc.stderr.on('data', (d) => output.write(d, true));
     proc.on('error', (e) => {
       emit('run:output', { runId, chunk: `Ошибка запуска: ${e.message}\n`, isErr: true });
       void finish(127, null);
@@ -114,14 +124,19 @@ async function runLocal(root, { runId, group, file, args, env, timeoutMs }) {
   });
 }
 
-async function runRemote(root, { runId, group, file, content, args, env, sshCfg, sudoWithPassword, timeoutMs, persistHostKey }) {
+async function runRemote(root, { runId, group, file, content, args, env, sshCfg, sudoWithPassword, git, timeoutMs, persistHostKey }) {
   const startedAt = new Date();
   let buf = Buffer.alloc(0);
   let finished = false;
+  const output = gitAuth.filterOutput(git, (d, isErr) => {
+    if (buf.length < MAX_LOG_BYTES) buf = Buffer.concat([buf, d]);
+    emit('run:output', { runId, chunk: d.toString('utf8'), isErr });
+  });
 
   const finish = async (code, signal) => {
     if (finished) return;
     finished = true;
+    output.flush();
     runs.delete(runId);
     const durationMs = Date.now() - startedAt.getTime();
     const truncated = buf.length >= MAX_LOG_BYTES;
@@ -143,12 +158,9 @@ async function runRemote(root, { runId, group, file, content, args, env, sshCfg,
   try {
     handle = await ssh.runScript(
       { ...sshCfg, timeoutMs },
-      { content, args, env, sudoWithPassword },
+      { content, args, env, git, sudoWithPassword },
       {
-        onData: (d, isErr) => {
-          if (buf.length < MAX_LOG_BYTES) buf = Buffer.concat([buf, d]);
-          emit('run:output', { runId, chunk: d.toString('utf8'), isErr });
-        },
+        onData: output.write,
         onClose: (code, signal) => finish(code, signal),
         onNewHostKey: (fp) => {
           persistHostKey?.(fp);

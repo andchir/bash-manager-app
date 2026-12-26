@@ -14,6 +14,7 @@ const repo = require('./core/repo');
 const history = require('./core/history');
 const runner = require('./core/runner');
 const ssh = require('./core/ssh');
+const gitAuth = require('./core/git-auth');
 const { resolveLang, mt } = require('./core/i18n-main');
 
 const state = {
@@ -317,7 +318,7 @@ function register(win) {
     const newVault = vault.createVault(newPassword);
     const newKey = vault.keyFromPassword(newVault, newPassword);
 
-    // Перешифровываем все SSH-блоки (группы + скрипты)
+    // Перешифровываем SSH и Git в группах и скриптах.
     const groups = await repo.listGroups(state.rootDir);
     let reencrypted = 0;
     const rotate = (block) => {
@@ -331,16 +332,25 @@ function register(win) {
       }
       return out;
     };
+    const rotateGit = (meta) => {
+      if (!meta?.git?.credentials) return false;
+      meta.git.credentials = vault.encryptField(newKey, vault.decryptField(oldKey, meta.git.credentials));
+      reencrypted++;
+      return true;
+    };
     for (const g of groups) {
       const gm = await repo.readGroupMeta(state.rootDir, g.name);
+      let changed = rotateGit(gm);
       if (gm?.ssh && vault.sshBlockHasPlaintext(gm.ssh) === false) {
         gm.ssh = rotate(gm.ssh);
-        await repo.saveGroupMeta(state.rootDir, g.name, gm);
+        changed = true;
       }
+      if (changed) await repo.saveGroupMeta(state.rootDir, g.name, gm);
       for (const s of await repo.listScripts(state.rootDir, g.name)) {
         const m = await repo.readMeta(state.rootDir, g.name, s.file);
-        if (m?.ssh) {
-          m.ssh = rotate(m.ssh);
+        const gitChanged = rotateGit(m);
+        if (gitChanged || m?.ssh) {
+          if (m.ssh) m.ssh = rotate(m.ssh);
           await repo.saveMeta(state.rootDir, g.name, s.file, m);
         }
       }
@@ -374,6 +384,7 @@ function register(win) {
   });
 
   handle('repo:createScript', async ({ group, name, meta }) => {
+    if (meta?.git) meta = { ...meta, git: gitAuth.save(state.key, meta.git) };
     const result = await repo.createScript(requireRoot(), group, name, meta);
     return result;
   });
@@ -385,6 +396,7 @@ function register(win) {
 
   handle('repo:saveMeta', async ({ group, file, meta, sudoWithPassword, sudoContent }) => {
     const key = state.key;
+    if (meta?.git) meta = { ...meta, git: gitAuth.save(key, meta.git) };
     const hadPlain = vault.sshBlockHasPlaintext(meta?.ssh);
     if (hadPlain && !key) {
       throw Object.assign(new Error('Для сохранения SSH-доступа разблокируйте хранилище'), { code: 'LOCKED' });
@@ -413,6 +425,7 @@ function register(win) {
 
   handle('repo:saveGroupMeta', async ({ group, meta }) => {
     const key = state.key;
+    if (meta?.git) meta = { ...meta, git: gitAuth.save(key, meta.git) };
     if (vault.sshBlockHasPlaintext(meta?.ssh) && !key) {
       throw Object.assign(new Error('Для сохранения SSH-доступа разблокируйте хранилище'), { code: 'LOCKED' });
     }
@@ -439,6 +452,11 @@ function register(win) {
     const timeoutMs = timeoutSec * 1000;
     const fullEnv = { ...(groupMeta?.env || {}), ...(meta?.env || {}), ...(env || {}) };
     const runId = vault.sha256hex(`${Date.now()}-${Math.random()}`).slice(0, 16);
+    const gitBlock = gitAuth.effective(meta, groupMeta);
+    const git = gitBlock?.enabled === true ? gitAuth.unlock(requireUnlocked(), gitBlock) : null;
+    if (git && runOn === 'local' && process.platform !== 'linux') {
+      throw Object.assign(new Error('Для авторизации Git требуется Linux'), { code: 'GIT_PLATFORM' });
+    }
 
     if (runOn === 'remote') {
       const sshBlock = effectiveSsh(meta, groupMeta);
@@ -458,6 +476,7 @@ function register(win) {
         args: args || [],
         env: fullEnv,
         sshCfg: plain,
+        git,
         sudoWithPassword,
         timeoutMs,
         persistHostKey: (fp) => persistHostKey(group, file, fp),
@@ -465,7 +484,7 @@ function register(win) {
       return { runId, target: `${plain.login}@${plain.host}:${plain.port || 22}`, timeoutMs };
     }
 
-    runner.runLocal(root, { runId, group, file, args: args || [], env: fullEnv, timeoutMs });
+    runner.runLocal(root, { runId, group, file, args: args || [], env: fullEnv, timeoutMs, git });
     return { runId, target: 'local', timeoutMs };
   });
 

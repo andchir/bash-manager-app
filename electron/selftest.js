@@ -100,6 +100,7 @@ async function run(win) {
     await api.vaultUnlock({ password: 'СуперПароль!123' });
 
     step('encryptOnSave');
+    doc.meta.git = { enabled: false, server: 'git.example.org', login: 'deploy-user', password: 'git-test-secret' };
     await api.saveMeta({ group: 'Интеграция', file, meta: doc.meta });
     const after = await api.readScript({ group: 'Интеграция', file });
     const ssh = after.meta.ssh || {};
@@ -107,6 +108,9 @@ async function run(win) {
     if (typeof ssh.password !== 'string' || !ssh.password.startsWith('enc1:')) throw new Error('password not encrypted');
     if (!ssh.sudoPassword?.startsWith('enc1:')) throw new Error('sudo password not encrypted');
     const raw = JSON.stringify(after.meta);
+    if (!after.meta.git.credentials?.startsWith('enc1:') || raw.includes('git-test-secret') || raw.includes('deploy-user')) {
+      throw new Error('Git credentials not encrypted');
+    }
     if (raw.includes('"root"') || raw.includes('"pw"')) throw new Error('plaintext leak in meta');
 
     step('noPlaintextToRenderer');
@@ -117,6 +121,7 @@ async function run(win) {
     const ch = await api.vaultChangePassword({ oldPassword: 'СуперПароль!123', newPassword: 'Новый!Пароль456' });
     if (!ch.status.unlocked) throw new Error('not unlocked after change');
     const after2 = await api.readScript({ group: 'Интеграция', file });
+    if (after2.meta.git.credentials === after.meta.git.credentials) throw new Error('Git credentials not re-encrypted');
     if (!String(after2.meta.ssh.login).startsWith('enc1:')) throw new Error('reencrypt broken');
     if (!after2.meta.ssh.sudoPassword?.startsWith('enc1:') || ssh.sudoPassword === after2.meta.ssh.sudoPassword) {
       throw new Error('sudo password not re-encrypted');
@@ -308,8 +313,42 @@ async function run(win) {
       if (!inherited.meta.inheritSsh || !inherited.groupMeta.ssh.sudoPassword?.startsWith('enc1:') ||
           inherited.meta.ssh.sudoPassword) throw new Error('group sudo password not inherited');
 
+      step('ui-git');
+      find('#sidebar [data-action="edit-group"][data-group="Группа-UI"]').click();
+      await waitFor(() => find('#g-git-enabled'), 'Git group settings');
+      find('#g-git-enabled').click();
+      find('#g-git-server').value = 'https://git.example.org';
+      find('#g-git-login').value = 'group-user';
+      find('#g-git-password').value = 'git-group-secret';
+      find('#modal-root [data-m="ok"]').click();
+      await waitFor(() => !find('#g-title'), 'save Git settings');
+      const gitGroup = (await api.readGroupMeta('Группа-UI')).git;
+      if (!gitGroup.enabled || !gitGroup.credentials.startsWith('enc1:') || gitGroup.password) throw new Error('Git group settings');
+      find('[data-action="select-group"][data-group="Группа-UI"]').click();
+      await waitFor(() => find('[data-action="select-script"]'), 'Git script list');
+      await select(first);
+      find('[data-tab="meta"]').click();
+      if (!find('#m-inherit-git').checked) throw new Error('Git inheritance disabled');
+      find('#m-inherit-git').click();
+      find('#m-git-enabled').click();
+      find('#m-git-server').value = 'git.other.example';
+      find('#m-git-login').value = 'script-user';
+      find('#m-git-password').value = 'git-script-secret';
+      find('#btn-save-script').click();
+      await waitFor(() => find('[data-prefix="m"][data-action="clear-git"]'), 'save script Git');
+      const gitScript = await api.readScript({ group: 'Группа-UI', file: first });
+      if (gitScript.meta.inheritGit || !gitScript.meta.git.credentials.startsWith('enc1:') || find('#m-git-password').value) {
+        throw new Error('Git override failed');
+      }
+      find('[data-prefix="m"][data-action="clear-git"]').click();
+      find('#btn-save-script').click();
+      await waitFor(() => find('#btn-save-script').disabled, 'clear script Git');
+      if ((await api.readScript({ group: 'Группа-UI', file: first })).meta.git) throw new Error('Git credentials not cleared');
+
       step('ui-delete-group');
       await api.saveGroupMeta({ group, meta: { title: group, ssh: { host: 'server.example' } } });
+      find('[data-action="select-group"][data-group="Интеграция"]').click();
+      await waitFor(() => find('[data-action="delete-group"][data-group="Интеграция"]'), 'return to empty group');
       const delG = document.querySelector('[data-action="delete-group"][data-group="Интеграция"]');
       if (!delG) throw new Error('delete-group button not found');
       delG.click();
@@ -329,9 +368,10 @@ async function run(win) {
     ok('ui-sudo', ui.steps.includes('ui-sudo'));
     ok('ui-delete-script', ui.steps.includes('ui-delete-script'));
     ok('ui-edit-group', ui.steps.includes('ui-edit-group'));
+    ok('ui-git', ui.steps.includes('ui-git'));
     ok('ui-delete-group', ui.steps.includes('ui-delete-group'));
 
-    console.log('SELFTEST_PASS', JSON.stringify({ steps: result.steps.length + 11 }));
+    console.log('SELFTEST_PASS', JSON.stringify({ steps: result.steps.length + 12 }));
     return true;
   } catch (e) {
     console.error('SELFTEST_FAIL:', e.message);

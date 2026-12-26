@@ -785,6 +785,66 @@ const App = (() => {
     };
   }
 
+  function gitFieldsHtml(prefix, meta, groupGit) {
+    const git = meta.git || {};
+    const saved = !!git.credentials;
+    const inherit = !!groupGit && meta.inheritGit !== false;
+    return `
+      <div>
+        <h3 class="text-sm font-semibold text-[var(--text)] mb-2">${esc(t('git.title'))}</h3>
+        ${groupGit ? `<label class="flex items-center gap-2 text-sm text-[var(--text)] cursor-pointer mb-3">
+          <input id="m-inherit-git" type="checkbox" ${inherit ? 'checked' : ''}/>
+          ${esc(t('git.inherit'))} (${esc(groupGit.enabled ? groupGit.server : t('git.disabled'))})
+        </label>` : ''}
+        <div id="${prefix}-git-own" class="${inherit ? 'hidden' : ''}">
+          <label class="flex items-center gap-2 text-sm text-[var(--text)] cursor-pointer">
+            <input id="${prefix}-git-enabled" type="checkbox" ${git.enabled ? 'checked' : ''}/>
+            ${esc(t('git.enable'))}
+          </label>
+          <div id="${prefix}-git-fields" class="mt-3 ${git.enabled || saved ? '' : 'hidden'}">
+            <div class="grid grid-cols-2 gap-3">
+              <div class="col-span-2">
+                <label class="lbl" for="${prefix}-git-server">${esc(t('git.server'))}</label>
+                <input id="${prefix}-git-server" class="inp" value="${esc(git.server || '')}" placeholder="https://git.example.com" autocomplete="off" />
+              </div>
+              <div>
+                <label class="lbl" for="${prefix}-git-login">${esc(t('git.login'))}</label>
+                <input id="${prefix}-git-login" class="inp" type="password" autocomplete="new-password" placeholder="${saved ? esc(t('meta.savedPlaceholder')) : ''}" />
+              </div>
+              <div>
+                <label class="lbl" for="${prefix}-git-password">${esc(t('git.password'))}</label>
+                <input id="${prefix}-git-password" class="inp" type="password" autocomplete="new-password" placeholder="${saved ? esc(t('meta.savedPlaceholder')) : ''}" />
+              </div>
+            </div>
+            <p class="text-[11px] text-[var(--muted)] mt-1">${esc(t('git.hint'))}</p>
+            ${saved ? `<button type="button" data-action="clear-git" data-prefix="${prefix}" class="text-xs text-red-400 mt-1">${esc(t('git.clear'))}</button>` : ''}
+          </div>
+        </div>
+      </div>`;
+  }
+
+  function mountGitFields(prefix) {
+    if (prefix === 'm') $('#m-inherit-git')?.addEventListener('change', (e) => {
+      $('#m-git-own').classList.toggle('hidden', e.target.checked);
+    });
+    const fields = $(`#${prefix}-git-fields`);
+    $(`#${prefix}-git-enabled`).addEventListener('change', (e) => {
+      fields.classList.toggle('hidden', !e.target.checked && !$('[data-action="clear-git"]', fields));
+    });
+  }
+
+  function readGitForm(prefix, previous) {
+    const enabled = $(`#${prefix}-git-enabled`).checked;
+    const credentials = $(`#${prefix}-git-fields [data-action="clear-git"]`) ? previous?.credentials : '';
+    if (!enabled && !credentials) return undefined;
+    return {
+      enabled, credentials,
+      server: $(`#${prefix}-git-server`).value.trim(),
+      login: $(`#${prefix}-git-login`).value,
+      password: $(`#${prefix}-git-password`).value,
+    };
+  }
+
   function updateSaveButton() {
     const dirty = !!editor?.isDirty() || metaDirty;
     const btn = $('#btn-save-script');
@@ -859,6 +919,7 @@ const App = (() => {
             </div>
           </div>
 
+          ${gitFieldsHtml('m', meta, groupMeta.git)}
           <div>
             <h3 class="text-sm font-semibold text-[var(--text)] mb-1">${esc(t('meta.env'))}</h3>
             <p class="text-[11px] text-[var(--muted)] mb-2">${esc(t('meta.envHint'))}</p>
@@ -903,6 +964,7 @@ const App = (() => {
     const onFieldChange = () => setMetaDirty(true);
     body.addEventListener('input', onFieldChange);
     body.addEventListener('change', onFieldChange);
+    mountGitFields('m');
     // переключение типа авторизации
     $('#m-auth', body)?.addEventListener('change', () => toggleAuthBlocks('m'));
     $('#m-runon', body).addEventListener('change', (e) => {
@@ -947,6 +1009,8 @@ const App = (() => {
       required: $('[data-arg="required"]', row).checked,
     })).filter((a) => a.flag);
     const inheritSsh = $('#m-inherit')?.checked !== false;
+    const ownGit = readGitForm('m', cur.git);
+    const inheritGit = $('#m-inherit-git')?.checked ?? (!ownGit && cur.inheritGit !== false);
     return {
       ...cur,
       title: $('#m-title').value.trim(),
@@ -956,6 +1020,8 @@ const App = (() => {
       timeoutSec: Math.max(0, parseInt($('#m-timeout').value, 10) || 0),
       favorite: $('#m-favorite').checked,
       inheritSsh,
+      inheritGit,
+      git: inheritGit ? cur.git : ownGit,
       // при наследовании форма скрипта заблокирована — не перезаписываем сохранённый блок
       // пустыми значениями и портом по умолчанию (иначе они затрут настройки группы)
       ssh: inheritSsh ? (cur.ssh || {}) : readSshForm('m', cur.ssh || {}),
@@ -1164,6 +1230,7 @@ const App = (() => {
           </div>
           ${sshFieldsHtml(gm.ssh || {}, 'g')}
         </div>
+        ${gitFieldsHtml('g', gm)}
         <div>
           <label class="lbl">${esc(t('group.env'))}</label>
           <textarea id="g-env" rows="3" class="inp resize-none font-mono text-xs">${esc(envToText(gm.env))}</textarea>
@@ -1179,6 +1246,7 @@ const App = (() => {
       </div>`, {
       width: 'max-w-2xl',
       onMount: (el, close) => {
+        mountGitFields('g');
         $('#g-auth', el)?.addEventListener('change', () => toggleAuthBlocks('g'));
         $('[data-m="cancel"]', el).addEventListener('click', close);
         $('[data-m="delete"]', el).addEventListener('click', async () => {
@@ -1202,6 +1270,7 @@ const App = (() => {
             title: $('#g-title', el).value.trim() || newName,
             description: $('#g-desc', el).value.trim(),
             ssh: readSshForm('g', gm.ssh || {}),
+            git: readGitForm('g', gm.git),
             env: textToEnv($('#g-env', el).value),
           };
           try {
@@ -1227,7 +1296,7 @@ const App = (() => {
               showLockOverlay();
             } else {
               const err = $('#g-error', el);
-              err.textContent = e.message;
+              err.textContent = errMsg(e);
               err.classList.remove('hidden');
             }
           }
@@ -1339,7 +1408,7 @@ const App = (() => {
         if (e.code === 'LOCKED') {
           S.locked = true;
           showLockOverlay();
-        } else if (e.code === 'NO_SSH' || e.code === 'SUDO_PASSWORD') {
+        } else if (e.code === 'NO_SSH' || e.code === 'SUDO_PASSWORD' || e.code?.startsWith('GIT_')) {
           toast('error', errMsg(e));
           S.tab = 'meta';
           renderDetail();
@@ -1442,6 +1511,13 @@ const App = (() => {
               oldPassword: $('#st-oldpw', el).value,
               newPassword: $('#st-newpw', el).value,
             });
+            // Сохраняем несохранённый текст редактора, обновляем только шифртекст.
+            if (S.doc && S.activeScript) {
+              const doc = await api.readScript({ group: S.activeGroup, file: S.activeScript });
+              S.doc.meta = doc.meta;
+              S.doc.groupMeta = doc.groupMeta;
+              S.doc.sudoWithPassword = doc.sudoWithPassword;
+            }
             msg(t('settings.pwChanged', { n: res.reencrypted }), true);
             $('#st-oldpw', el).value = '';
             $('#st-newpw', el).value = '';
@@ -1515,6 +1591,7 @@ const App = (() => {
   async function loadGroupMeta() {
     if (!S.activeGroup) { S.groupMeta = {}; return; }
     S.groupMeta = await api.readGroupMeta(S.activeGroup).catch(() => ({}));
+    if (S.doc) S.doc.groupMeta = S.groupMeta;
   }
 
   async function loadScripts() {
@@ -1769,6 +1846,18 @@ const App = (() => {
           $(`#${d.prefix}-keypath`).value = f;
           if (d.prefix === 'm') setMetaDirty(true);
         }
+        return;
+      }
+      if (a === 'clear-git') {
+        const enabled = $(`#${d.prefix}-git-enabled`);
+        tgt.remove();
+        for (const field of ['login', 'password']) {
+          const input = $(`#${d.prefix}-git-${field}`);
+          input.value = '';
+          input.placeholder = '';
+        }
+        enabled.checked = false;
+        enabled.dispatchEvent(new Event('change', { bubbles: true }));
         return;
       }
       if (a === 'clear-sudo-password') {

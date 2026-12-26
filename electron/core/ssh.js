@@ -13,6 +13,7 @@
 
 const fs = require('fs');
 const { Client } = require('ssh2');
+const gitAuth = require('./git-auth');
 const { prepareSudo } = require('./sudo');
 
 let confirmHostKey = null; // (info) => Promise<boolean>, устанавливается из ipc.js
@@ -62,7 +63,7 @@ function resolveSudoPassword(cfg) {
  * Подключается к серверу и выполняет скрипт через `bash -s` (скрипт передаётся в stdin).
  *
  * @param {object} cfg host, port, login, password?, privateKeyPath?, passphrase?, sudoPassword?, hostKey?, timeoutMs?
- * @param {object} run   content, args[], env{}, sudoWithPassword?
+ * @param {object} run   content, args[], env{}, sudoWithPassword?, git?
  * @param {object} hooks { onData(buf, isErr), onClose(code, signal), onNewHostKey(fp) }
  * @returns {{ close: () => void }}
  */
@@ -70,6 +71,8 @@ async function runScript(cfg, run, hooks) {
   if (!cfg.host) throw new SshError('NO_HOST', 'Не указан хост SSH');
   if (!cfg.login) throw new SshError('NO_LOGIN', 'Не указан логин SSH');
   const sudoPassword = run.sudoWithPassword ? resolveSudoPassword(cfg) : null;
+  const args = run.args || [];
+  const git = run.git && gitAuth.prepare(run.git, 'remote', args);
   const useKey = usesKey(cfg);
   if (useKey ? !cfg.privateKeyPath : !cfg.password) {
     throw new SshError('NO_AUTH', 'Не указан ни пароль, ни путь к приватному ключу');
@@ -134,8 +137,9 @@ async function runScript(cfg, run, hooks) {
     }
 
     conn.on('ready', () => {
-      const argsPart = (run.args || []).map(quoteShell).join(' ');
-      const bash = 'bash -s' + (argsPart ? ' -- ' + argsPart : '');
+      const input = (git ? git.frame : '') + (run.content || '');
+      const bash = git ? '/usr/bin/python3 ' + git.args.map(quoteShell).join(' ')
+        : 'bash -s' + (args.length ? ' -- ' + args.map(quoteShell).join(' ') : '');
       const sudo = run.sudoWithPassword ? prepareSudo(bash) : null;
       const cmd = sudo ? 'bash -c ' + quoteShell(sudo.command) : bash;
       conn.exec(cmd, { env: sanitizeEnv(run.env) }, (err, stream) => {
@@ -146,11 +150,11 @@ async function runScript(cfg, run, hooks) {
         streamRef = stream;
         stream.on('error', () => {});
         if (sudo) {
-          sudo.authenticate(stream, sudoPassword, run.content || '', (d, isErr) => hooks.onData?.(d, isErr));
+          sudo.authenticate(stream, sudoPassword, input, (d, isErr) => hooks.onData?.(d, isErr));
         } else {
           stream.on('data', (d) => hooks.onData?.(d, false));
           stream.stderr.on('data', (d) => hooks.onData?.(d, true));
-          stream.end(run.content || '');
+          stream.end(input);
         }
         stream.on('close', (code, signal) => {
           if (closed) return;
