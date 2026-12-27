@@ -55,6 +55,8 @@ const App = (() => {
   // ------------------------- иконки -------------------------
 
   const PATHS = {
+    info: '<circle cx="12" cy="12" r="10"/><path d="M12 11v5M12 7v.5"/>',
+    arrowUpRight: '<path d="M5 19 19 5M5 5h14v14"/>',
     folder: '<path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/>',
     folderPlus: '<path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/><line x1="12" y1="11" x2="12" y2="17"/><line x1="9" y1="14" x2="15" y2="14"/>',
     play: '<polygon points="6 3 20 12 6 21 6 3"/>',
@@ -97,6 +99,7 @@ const App = (() => {
     vault: { hasVault: false, unlocked: false, remembered: false, canRemember: false, rootDir: null },
     settings: { theme: 'dark', fontSize: 13, autoLockMin: 10, lastRoot: null, recentRoots: [] },
     version: '',
+    projectUrl: '',
     groups: [],
     activeGroup: null,
     groupMeta: {},
@@ -420,6 +423,7 @@ const App = (() => {
         </div>
         <div class="flex-1"></div>
         <div id="hdr-vault" class="flex items-center"></div>
+        <button data-action="open-about" title="${esc(t('about.title'))}" aria-label="${esc(t('about.title'))}" class="p-2 rounded-lg text-[var(--muted)] hover:text-[var(--text)] hover:bg-[var(--hover)]">${I('info')}</button>
         <button data-action="theme-toggle" title="${esc(t('header.tooltip.theme'))}" class="p-2 rounded-lg text-[var(--muted)] hover:text-[var(--text)] hover:bg-[var(--hover)]">${I(S.settings.theme === 'light' ? 'moon' : 'sun')}</button>
         <button data-action="open-settings" title="${esc(t('header.tooltip.settings'))}" class="p-2 rounded-lg text-[var(--muted)] hover:text-[var(--text)] hover:bg-[var(--hover)]">${I('settings')}</button>
         <button data-action="lock" title="${esc(t('header.tooltip.lock'))}" class="p-2 rounded-lg ${S.vault.unlocked ? 'text-[var(--accent)]' : 'text-[var(--muted)]'} hover:bg-[var(--hover)]">${I(S.vault.unlocked ? 'unlock' : 'lock')}</button>
@@ -1552,8 +1556,14 @@ const App = (() => {
   function aboutModal() {
     openModal(`
       ${modalHeader(t('about.title'))}
-      <div class="px-5 py-4 text-sm text-[var(--text)] space-y-2">
+      <div class="px-5 py-4 overflow-y-auto text-sm text-[var(--text)] space-y-2">
         <p>${esc(t('about.line1', { version: S.version }))}</p>
+        <p class="flex">
+          <a href="${esc(S.projectUrl)}" target="_blank" rel="noopener noreferrer" class="flex items-center gap-1 text-[var(--accent)] hover:underline">
+            ${esc(t('about.repository'))}
+            <span aria-hidden="true">${I('arrowUpRight', 'w-3.5 h-3.5')}</span>
+          </a>
+        </p>
         <p class="text-[var(--muted)]">${esc(t('about.stack'))}</p>
         <p class="text-[var(--muted)] text-xs leading-relaxed">${esc(t('about.security'))}</p>
       </div>`);
@@ -1567,6 +1577,7 @@ const App = (() => {
     S.vault = st.vault;
     S.settings = { ...S.settings, ...st.settings };
     S.version = st.version;
+    S.projectUrl = st.projectUrl;
     if (st.locale && window.getLocale() !== st.locale) setLocale(st.locale);
     applyTheme();
   }
@@ -1730,6 +1741,7 @@ const App = (() => {
         return;
       }
       if (a === 'open-settings') return settingsModal();
+      if (a === 'open-about') return aboutModal();
       if (a === 'vault-setup-submit') return doVaultSetup();
       if (a === 'vault-unlock-submit') return doUnlock();
       if (a === 'vault-forget') {

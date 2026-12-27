@@ -175,6 +175,14 @@ async function run(win) {
       step('ui-main-rendered');
       if (!document.querySelector('[data-action="new-group"]')) throw new Error('main UI not rendered');
 
+      step('ui-about');
+      document.querySelector('[data-action="open-about"]').click();
+      const about = document.querySelector('#modal-root');
+      if (!about.textContent.includes('v' + (await api.getState()).version)) throw new Error('About version missing');
+      const link = about.querySelector('a[target="_blank"]');
+      if (link?.href !== 'https://github.com/andchir/bash-manager-app') throw new Error('About repository link missing');
+      about.querySelector('[data-action="modal-close"]').click();
+
       step('ui-new-group');
       document.querySelector('[data-action="new-group"]').click();
       await sleep(250);
@@ -363,6 +371,7 @@ async function run(win) {
       return { steps: results };
     })()`;
     const ui = await win.webContents.executeJavaScript(SCRIPT_UI, true);
+    ok('ui-about', ui.steps.includes('ui-about'));
     ok('ui-new-group', ui.steps.includes('ui-new-group'));
     ok('ui-script-output', ui.steps.includes('ui-script-output'));
     ok('ui-sudo', ui.steps.includes('ui-sudo'));
@@ -371,7 +380,7 @@ async function run(win) {
     ok('ui-git', ui.steps.includes('ui-git'));
     ok('ui-delete-group', ui.steps.includes('ui-delete-group'));
 
-    console.log('SELFTEST_PASS', JSON.stringify({ steps: result.steps.length + 12 }));
+    console.log('SELFTEST_PASS', JSON.stringify({ steps: result.steps.length + steps.length }));
     return true;
   } catch (e) {
     console.error('SELFTEST_FAIL:', e.message);

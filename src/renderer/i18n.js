@@ -289,6 +289,7 @@ const LOCALES = {
     'settings.forgotDone': 'Saved password removed from this device',
 
     'about.title': 'About',
+    'about.repository': 'GitHub repository',
     'about.line1': 'Bash Manager v{version} — Bash script management.',
     'about.stack': 'Electron · Node.js · TailwindCSS · ssh2',
     'about.security': 'SSH credential encryption: scrypt (KDF) + AES-256-GCM. The master password is never stored in the scripts folder or committed to git; with the «remember» option it is encrypted by the OS (Electron safeStorage) outside the repository.',
@@ -586,6 +587,7 @@ const LOCALES = {
     'settings.forgotDone': 'Сохранённый пароль удалён с этого устройства',
 
     'about.title': 'О программе',
+    'about.repository': 'Репозиторий на GitHub',
     'about.line1': 'Bash Manager v{version} — управление Bash-скриптами.',
     'about.stack': 'Electron · Node.js · TailwindCSS · ssh2',
     'about.security': 'Шифрование SSH-доступов: scrypt (KDF) + AES-256-GCM. Мастер-пароль не хранится в папке со скриптами и не попадает в git; при включённой опции «запомнить» шифруется средствами ОС (Electron safeStorage) вне репозитория.',

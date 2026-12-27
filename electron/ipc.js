@@ -7,7 +7,7 @@
 
 const fs = require('fs');
 const path = require('path');
-const { app, ipcMain, dialog, safeStorage, BrowserWindow } = require('electron');
+const { app, ipcMain, dialog, safeStorage, BrowserWindow, shell } = require('electron');
 const vault = require('./crypto/vault');
 const settingsStore = require('./core/settings');
 const repo = require('./core/repo');
@@ -16,6 +16,8 @@ const runner = require('./core/runner');
 const ssh = require('./core/ssh');
 const gitAuth = require('./core/git-auth');
 const { resolveLang, mt } = require('./core/i18n-main');
+
+const PROJECT_URL = 'https://github.com/andchir/bash-manager-app';
 
 const state = {
   settings: null,
@@ -181,6 +183,13 @@ function register(win) {
   state.settings = settingsStore.load(app);
   state.rootDir = state.settings.lastRoot || null;
 
+  win.webContents.setWindowOpenHandler(({ url }) => {
+    if (url === PROJECT_URL) {
+      shell.openExternal(PROJECT_URL).catch((err) => console.error('openExternal:', err.message));
+    }
+    return { action: 'deny' };
+  });
+
   runner.init(send);
   ssh.setHostKeyConfirm(async (info) => {
     // Спрашиваем пользователя через renderer; ждём ответ
@@ -218,6 +227,7 @@ function register(win) {
     settings: state.settings,
     locale: currentLang(),
     version: app.getVersion(),
+    projectUrl: PROJECT_URL,
   }));
 
   handle('app:chooseRoot', async () => {
