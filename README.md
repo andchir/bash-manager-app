@@ -102,14 +102,16 @@ sudo -u www-data git pull --ff-only
 
 ```
 <корневая папка>/
-├── Серверы/                        # группа = подпапка
+├── Servers/                        # группа = подпапка
 │   ├── group.json                  # настройки группы (общий SSH, env, описание)
-│   ├── обновление_системы.sh
-│   ├── обновление_системы.sh.meta.json
-│   └── проверка_дисков.sh
-├── Бэкапы/
+│   ├── system_update.sh
+│   ├── system_update.sh.meta.json
+│   ├── disk_usage.sh
+│   └── disk_usage.sh.meta.json
+├── Backups/
 │   ├── group.json
-│   └── бэкап_проекта.sh (+ .meta.json)
+│   ├── project_backup.sh
+│   └── project_backup.sh.meta.json
 └── .bash-manager/
     ├── vault.json                  # соль + верификатор мастер-пароля (НЕ секрет)
     └── runs/                       # журналы запусков — добавьте в .gitignore!
@@ -119,8 +121,8 @@ sudo -u www-data git pull --ff-only
 
 ```json
 {
-  "title": "Бэкапы",
-  "description": "Резервное копирование",
+  "title": "Backups",
+  "description": "Backup scripts that run on remote servers over SSH.",
   "ssh": {
     "host": "srv.example.com",
     "port": 22,
@@ -143,16 +145,16 @@ sudo -u www-data git pull --ff-only
 ```json
 {
   "id": "uuid",
-  "title": "Бэкап проекта",
-  "description": "…",
-  "tags": ["бэкап"],
+  "title": "Project Backup",
+  "description": "Connects over SSH and archives a directory in /tmp on the remote server.",
+  "tags": ["backup", "archive"],
   "favorite": true,
   "runOn": "remote",            // local | remote
   "inheritSsh": true,           // наследовать SSH группы
   "inheritGit": true,           // наследовать авторизацию Git группы
   "ssh": { },                   // свой SSH-доступ (если не наследуется)
   "args": [
-    { "flag": "--dir", "label": "Каталог", "default": "/etc", "required": true }
+    { "flag": "--dir", "label": "Directory to back up", "default": "/etc", "required": true }
   ],
   "env": { "DEBUG": "0" },
   "timeoutSec": 600
@@ -211,7 +213,7 @@ src/
     ├── editor.js      # редактор с подсветкой Bash
     └── ansi.js        # ANSI→HTML конвертер
 test/vault.test.js     # тесты криптоядра
-examples/              # демо-скрипты с русскими названиями
+examples/              # демо-скрипты на английском языке
 ```
 
 ## Лицензия

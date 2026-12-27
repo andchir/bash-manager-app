@@ -1,0 +1,17 @@
+{
+  "id": "11111111-2222-4333-8444-555555555551",
+  "title": "System Update",
+  "description": "Refreshes package lists with apt or checks for updates with dnf. Requires sudo.",
+  "tags": ["servers", "updates"],
+  "favorite": true,
+  "runOn": "local",
+  "inheritSsh": true,
+  "ssh": {},
+  "args": [
+    { "flag": "--channel", "label": "Update channel", "default": "stable", "required": false }
+  ],
+  "env": {},
+  "timeoutSec": 300,
+  "createdAt": "2026-11-13T00:00:00.000Z",
+  "updatedAt": "2026-11-13T00:00:00.000Z"
+}

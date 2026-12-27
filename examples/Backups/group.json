@@ -1,6 +1,6 @@
 {
-  "title": "Бэкапы",
-  "description": "Скрипты резервного копирования. Запуск на удалённых серверах по SSH.",
+  "title": "Backups",
+  "description": "Backup scripts that run on remote servers over SSH.",
   "ssh": {
     "host": "srv.example.com",
     "port": 22,

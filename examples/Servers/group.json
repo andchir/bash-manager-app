@@ -1,0 +1,7 @@
+{
+  "title": "Servers",
+  "description": "Server maintenance scripts that run locally by default.",
+  "ssh": {},
+  "env": {},
+  "defaults": { "timeoutSec": 300 }
+}
