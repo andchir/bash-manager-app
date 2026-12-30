@@ -1,24 +1,24 @@
 # Bash Manager
 
-**Русский** · [English](README.en.md)
+**English** · [Русский](README.ru.md)
 
-Bash Manager — настольное приложение для редактирования и запуска Bash-скриптов локально и на удалённых Linux-серверах по SSH.
+Bash Manager is a desktop app for editing and running Bash scripts locally or on remote Linux servers over SSH.
 
-![Интерфейс Bash Manager на русском языке](docs/screenshot1_ru.png)
+![Bash Manager with the English interface](docs/screenshot1_en.png)
 
-## Возможности
+## Features
 
-- **Библиотека скриптов.** Каждая подпапка становится группой. Добавляйте скрипты в избранное и ищите их по названию, имени файла или меткам.
-- **Редактор.** Пишите скрипты в редакторе с подсветкой синтаксиса Bash и нумерацией строк.
-- **Запуск.** Задавайте аргументы, переменные окружения и лимит времени. Выполнение можно остановить вручную.
-- **Вывод и история.** Следите за цветным выводом каждого скрипта в реальном времени. В истории доступны журналы и коды завершения прошлых запусков.
-- **Интерфейс.** Выбирайте русский или английский язык и светлую или тёмную тему без перезапуска приложения.
+- **Script library.** Each subfolder becomes a group. Mark scripts as favorites and search by title, filename, or tag.
+- **Editor.** Write scripts with Bash syntax highlighting and line numbers.
+- **Run controls.** Set arguments, environment variables, and time limits. Stop a running script at any time.
+- **Output and history.** Follow live, colorized output for each script separately. Review logs and exit codes from previous runs.
+- **Interface.** Switch between English and Russian or light and dark themes without restarting the app.
 
-## Подключения и безопасность
+## Connections and security
 
-- Настройте SSH и Git для всей группы или отдельно для каждого скрипта.
-- Подключайтесь по SSH с паролем или ключом. Если ключ сервера изменится, приложение заблокирует подключение.
-- Для доверенных скриптов можно включить автоматическую авторизацию в Git по HTTPS и в `sudo` при запуске по SSH.
-- Хранилище шифрует учётные данные SSH, Git и `sudo` с помощью мастер-пароля и автоматически блокируется при бездействии.
+- Configure SSH and Git for a whole group or override either setting for individual scripts.
+- Connect over SSH with a password or key. The app blocks connections if the server’s host key changes.
+- For trusted scripts, enable automatic authentication for Git over HTTPS or for `sudo` in SSH sessions.
+- The vault encrypts SSH, Git, and `sudo` credentials using a master password and locks automatically after inactivity.
 
-[Примеры скриптов](examples/) · [Сборка приложения](docs/BUILD.md) · [Лицензия MIT](LICENSE)
+[Example scripts](examples/) · [Build instructions (Russian)](docs/BUILD.md) · [MIT license](LICENSE)
